@@ -1,0 +1,7 @@
+split,class,labelled,total,share_labelled
+test,HC,16,40,0.4
+test,MCI,24,30,0.8
+test,Dementia,10,10,1.0
+train,HC,83,160,0.519
+train,MCI,101,120,0.842
+train,Dementia,29,40,0.725

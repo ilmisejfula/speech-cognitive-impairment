@@ -1,0 +1,4 @@
+class,n,speech_pat_words_median,speech_pat_words_q1,speech_pat_words_q3,speech_fillers_n_median,speech_fillers_n_q1,speech_fillers_n_q3,speech_fillers_per_100w_median,speech_fillers_per_100w_q1,speech_fillers_per_100w_q3
+HC,200,25.0,20.0,33.25,1.5,0.0,5.0,5.97,0.0,16.67
+MCI,150,23.5,16.0,36.0,2.0,0.0,5.0,8.01,0.0,17.35
+Dementia,50,25.0,14.25,32.75,2.0,0.0,3.75,5.53,0.0,13.33

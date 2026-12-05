@@ -1,0 +1,7 @@
+split,class,available,total,share
+test,HC,4,40,0.1
+test,MCI,24,30,0.8
+test,Dementia,9,10,0.9
+train,HC,20,160,0.125
+train,MCI,84,120,0.7
+train,Dementia,33,40,0.825
