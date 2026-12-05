@@ -1,0 +1,12 @@
+--extra-index-url https://download.pytorch.org/whl/cu132
+torch==2.15.0+cu132
+torchvision==0.29.2+cu132
+torchaudio==2.11.1+cu132
+huggingface_hub==2.6.0
+python-dotenv==1.2.4
+pandas==3.1.2
+soundfile==0.14.0
+matplotlib==3.11.2
+ipykernel==7.4.0
+azure-storage-blob==12.31.1
+wandb==0.31.3
