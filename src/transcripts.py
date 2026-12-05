@@ -24,7 +24,7 @@ from pathlib import Path
 
 SPEAKERS = ("PAT", "OTH")
 
-_LABEL_RE = re.compile(r"^\s*(PAT|OTH)\s*:\s*(.*)$", re.IGNORECASE)
+_LABEL_RE = re.compile(r"^\s*(PAT|OTH)\s*\d*\s*:\s*(.*)$", re.IGNORECASE)
 # [^)] also matches newlines, so "(1\nsecond)" is found.
 _PAUSE_RE = re.compile(r"\(\s*(\d+(?:\.\d+)?)\s*seconds?\s*\)", re.IGNORECASE)
 _BRACKET_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|<[^>]*>")
