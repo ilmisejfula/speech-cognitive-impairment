@@ -10,3 +10,6 @@ matplotlib==3.11.2
 ipykernel==7.4.0
 azure-storage-blob==12.31.1
 wandb==0.31.3
+spacy==3.8.18
+scikit-learn==1.9.1
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
