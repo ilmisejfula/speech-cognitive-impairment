@@ -12,9 +12,11 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import spacy
 from spacy.tokens import Doc, Token
+from spacy.vocab import Vocab
 
 import transcripts
 
@@ -41,6 +43,13 @@ FEATURE_COLUMNS = [
     "speech_dep_dist_mean",
     "speech_tree_depth_mean",
 ]
+SFT_COLUMNS = [
+    "speech_sft_items",
+    "speech_sft_switches",
+    "speech_sft_cluster_size_mean",
+    "speech_sft_similarity_mean",
+]
+FEATURE_COLUMNS += SFT_COLUMNS
 
 
 def ratio(numerator: float, denominator: float) -> float:
@@ -94,26 +103,66 @@ def syntax_features(doc: Doc) -> dict[str, float]:
     }
 
 
-def build_features(ingest: pd.DataFrame) -> pd.DataFrame:
-    """One row of features per (participant_id, task)."""
+def sft_candidates(doc: Doc) -> list[str]:
+    """Lower-cased NOUN/PROPN tokens in order, without "um" and immediate repeats."""
+    words = [t.text.lower() for t in doc if t.pos_ in POS_GROUPS["noun"]]
+    words = [w for w in words if w != "um"]
+    return [w for i, w in enumerate(words) if i == 0 or w != words[i - 1]]
+
+
+def cosine(a: np.ndarray, b: np.ndarray) -> float:
+    return ratio(float(np.dot(a, b)), float(np.linalg.norm(a) * np.linalg.norm(b)))
+
+
+def count_switches(similarities: list[float]) -> int:
+    """Local minima of neighbouring-item similarity; first and last pairs excluded."""
+    s = similarities
+    return sum(s[k] < s[k - 1] and s[k] < s[k + 1] for k in range(1, len(s) - 1))
+
+
+def sft_features(items: list[str], vocab: Vocab) -> dict[str, float]:
+    vectors = [vocab.get_vector(w) for w in items]
+    similarities = [cosine(a, b) for a, b in zip(vectors, vectors[1:])]
+    switches = count_switches(similarities)
+    return {
+        "speech_sft_items": len(items),
+        "speech_sft_switches": switches,
+        "speech_sft_cluster_size_mean": ratio(len(items), switches + 1),
+        "speech_sft_similarity_mean": ratio(sum(similarities), len(similarities)),
+    }
+
+
+def build_features(ingest: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
+    """One row of features per (participant_id, task), plus SFT noun and no-vector counts."""
     nlp = spacy.load("en_core_web_sm", disable=["ner", "lemmatizer"])
+    vocab = spacy.load("en_core_web_md").vocab
     texts = [transcripts.model_text(transcripts.read_transcript(ROOT / p))
              for p in ingest["transcript_path"]]
     rows = []
-    for text, doc in zip(texts, nlp.pipe(texts, batch_size=64)):
+    nouns_total = nouns_no_vector = 0
+    for task, text, doc in zip(ingest["task"], texts, nlp.pipe(texts, batch_size=64)):
+        sft = dict.fromkeys(SFT_COLUMNS, 0.0)
+        if task == "SFT":
+            candidates = sft_candidates(doc)
+            items = [w for w in candidates if vocab.has_vector(w)]
+            nouns_total += len(candidates)
+            nouns_no_vector += len(candidates) - len(items)
+            sft = sft_features(items, vocab)
         rows.append({
             **lexical_features(transcripts.tokenize(text)),
             **pos_features(doc),
             **syntax_features(doc),
+            **sft,
         })
     features = pd.DataFrame(rows, columns=FEATURE_COLUMNS)
-    return pd.concat([ingest[KEY_COLUMNS].reset_index(drop=True), features], axis=1)
+    features = pd.concat([ingest[KEY_COLUMNS].reset_index(drop=True), features], axis=1)
+    return features, nouns_total, nouns_no_vector
 
 
 def main() -> None:
     start = time.perf_counter()
     ingest = pd.read_csv(INGEST_PATH, usecols=INPUT_COLUMNS)[INPUT_COLUMNS]
-    features = build_features(ingest)
+    features, nouns_total, nouns_no_vector = build_features(ingest)
 
     assert len(features) == len(ingest), f"{len(features)} rows, expected {len(ingest)}"
     assert not features.duplicated(KEY_COLUMNS).any(), "duplicate (participant_id, task) pairs"
@@ -123,6 +172,8 @@ def main() -> None:
     print(f"Saved {OUT_PATH.relative_to(ROOT).as_posix()}: "
           f"{len(features):,} rows, {features.shape[1]} columns, "
           f"{time.perf_counter() - start:.1f} s")
+    print(f"SFT noun tokens: {nouns_total:,}; share dropped for no vector: "
+          f"{ratio(nouns_no_vector, nouns_total):.3f}")
 
 
 if __name__ == "__main__":
