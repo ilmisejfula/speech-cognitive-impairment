@@ -31,8 +31,9 @@ _BRACKET_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|<[^>]*>")
 _UNCLEAR_RE = re.compile(r"\(\s*\?\s*\)|\[\s*\?\s*\]")
 _WORD_RE = re.compile(r"[a-z]+(?:'[a-z]+)*")
 _APOSTROPHES = str.maketrans({c: "'" for c in "’‘ʼ`´"})
-# um, umm..., uh, uhh..., er, err..., erm, hmm, hmmm...
-_FILLER_RE = re.compile(r"um+|uh+|er+m*|hm{2,}", re.IGNORECASE)
+# um, umm..., uh, uhh..., er, err..., erm, ermm..., hm, hmm..., mm, mmm...
+_FILLER_RE = re.compile(r"um+|uh+|er+m*|hm+|m{2,}", re.IGNORECASE)
+_SPELLINGS = {"okay": "ok", "aah": "ah", "ahh": "ah"}
 
 # Matched against the inside of each bracketed annotation.
 EVENT_PATTERNS = {
@@ -107,7 +108,8 @@ def tokenize(clean_text: str) -> list[str]:
 
 def model_text(text: str) -> str:
     """Normalised PAT tokens joined by spaces. This is the only text models may use."""
-    return " ".join(tokenize(clean_pat_text(text)))
+    words = ["um" if _FILLER_RE.fullmatch(word) else word for word in tokenize(clean_pat_text(text))]
+    return " ".join(_SPELLINGS.get(word, word) for word in words)
 
 
 def count_fillers(words: list[str]) -> int:
