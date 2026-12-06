@@ -30,6 +30,7 @@ _PAUSE_RE = re.compile(r"\(\s*(\d+(?:\.\d+)?)\s*seconds?\s*\)", re.IGNORECASE)
 _BRACKET_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|<[^>]*>")
 _UNCLEAR_RE = re.compile(r"\(\s*\?\s*\)|\[\s*\?\s*\]")
 _WORD_RE = re.compile(r"[a-z]+(?:'[a-z]+)*")
+_APOSTROPHES = str.maketrans({c: "'" for c in "’‘ʼ`´"})
 # um, umm..., uh, uhh..., er, err..., erm, hmm, hmmm...
 _FILLER_RE = re.compile(r"um+|uh+|er+m*|hm{2,}", re.IGNORECASE)
 
@@ -92,16 +93,21 @@ def pat_text(text: str) -> str:
 
 
 def clean_pat_text(text: str) -> str:
-    """PAT speech without labels or bracketed annotations, whitespace normalised.
+    """PAT speech with labels and bracketed annotations removed, whitespace normalised.
 
-    This is the only transcript text models may use.
+    Models use model_text instead.
     """
     return " ".join(_BRACKET_RE.sub(" ", pat_text(text)).split())
 
 
 def tokenize(clean_text: str) -> list[str]:
-    """Lower-cased word tokens (letters and apostrophes)."""
-    return _WORD_RE.findall(clean_text.replace("’", "'").lower())
+    """Lower-cased word tokens of letters and apostrophes; anything else splits words."""
+    return _WORD_RE.findall(clean_text.translate(_APOSTROPHES).lower())
+
+
+def model_text(text: str) -> str:
+    """Normalised PAT tokens joined by spaces. This is the only text models may use."""
+    return " ".join(tokenize(clean_pat_text(text)))
 
 
 def count_fillers(words: list[str]) -> int:
