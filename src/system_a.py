@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -21,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import wandb
+from dotenv import load_dotenv
 from sklearn.compose import ColumnTransformer
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -36,6 +39,7 @@ FOLDS_PATH = ROOT / "cache" / "folds.csv"
 FEATURES_PATH = ROOT / "cache" / "features_manual.csv"
 RESULTS_DIR = ROOT / "results"
 RUNS_DIR = ROOT / "runs"
+WANDB_PROJECT = "speech-cognitive-impairment"
 TEXT_MODES = {
     "clean": {"cv": "A2_system_a_cv.csv", "grid": "A2_system_a_grid.csv", "run": "all_manual"},
     "raw": {"cv": "A2_system_a_cv_raw.csv", "grid": "A2_system_a_grid_raw.csv", "run": "all_rawmanual"},
@@ -178,23 +182,37 @@ def evaluate(
     y: np.ndarray,
     proba: np.ndarray,
     classes: np.ndarray,
-) -> list[dict]:
-    """Metric rows for all participants and for each transcript style."""
-    rows = []
+) -> tuple[list[dict], list[dict]]:
+    """Metric rows for all participants and for each transcript style, plus per-fold scores."""
+    rows, fold_rows = [], []
+    folds = frame["fold"].to_numpy()
     for style in STYLES:
         mask = np.ones(len(frame), dtype=bool) if style == "all" else (frame["style"] == style).to_numpy()
         if not mask.any():
             continue
+        keys = {"label_set": label_set, "task": task, "style": style}
+        per_fold = []
+        for k in range(N_FOLDS):
+            in_fold = mask & (folds == k)
+            if not in_fold.any():
+                continue
+            scores = compute_metrics(y[in_fold], proba[in_fold], classes)
+            per_fold.append({**keys, "fold": k, "n_participants": scores["n_participants"],
+                             "macro_f1": scores["macro_f1"], "auc": scores["auc"]})
+        fold_scores = pd.DataFrame(per_fold)
+        fold_rows += per_fold
         rows.append({
-            "label_set": label_set,
-            "task": task,
-            "style": style,
+            **keys,
             "C": setting.C if setting else None,
             "ngram_range": f"{setting.ngram_range[0]},{setting.ngram_range[1]}" if setting else None,
             "min_df": setting.min_df if setting else None,
             **compute_metrics(y[mask], proba[mask], classes),
+            "macro_f1_fold_mean": fold_scores["macro_f1"].mean(),
+            "macro_f1_fold_std": fold_scores["macro_f1"].std(),
+            "auc_fold_mean": fold_scores["auc"].mean(),
+            "auc_fold_std": fold_scores["auc"].std(),
         })
-    return rows
+    return rows, fold_rows
 
 
 def prediction_frame(
@@ -226,9 +244,9 @@ def time_one(data: pd.DataFrame, speech_cols: list[str]) -> None:
 
 def full_run(
     data: pd.DataFrame, speech_cols: list[str], log: RunLog
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, dict]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, dict]]:
     """Grid search per task and label set, then the "all" combination."""
-    results, grid_rows, predictions, chosen = [], [], [], {}
+    results, fold_scores, grid_rows, predictions, chosen = [], [], [], [], {}
     for label_set, label_col in LABEL_SETS.items():
         classes = np.sort(data[label_col].unique())
         task_probas = []
@@ -246,7 +264,9 @@ def full_run(
             chosen[f"{label_set}/{task}"] = asdict(setting)
             log(f"{label_set} {task}: C={setting.C}, ngram_range={setting.ngram_range}, "
                 f"min_df={setting.min_df}, OOF macro F1 {f1:.3f}")
-            results += evaluate(label_set, task, setting, frame, y, proba, classes)
+            rows, fold_rows = evaluate(label_set, task, setting, frame, y, proba, classes)
+            results += rows
+            fold_scores += fold_rows
             predictions.append(prediction_frame(label_set, task, frame, y, proba, classes))
             task_probas.append((frame, proba))
 
@@ -256,16 +276,32 @@ def full_run(
         proba = np.mean([p for _, p in task_probas], axis=0)
         y = frame[label_col].to_numpy()
         log(f"{label_set} all: OOF macro F1 {macro_f1(y, proba, classes):.3f}")
-        results += evaluate(label_set, "all", None, frame, y, proba, classes)
+        rows, fold_rows = evaluate(label_set, "all", None, frame, y, proba, classes)
+        results += rows
+        fold_scores += fold_rows
         predictions.append(prediction_frame(label_set, "all", frame, y, proba, classes))
 
     grid = pd.DataFrame(grid_rows)
     grid["ngram_range"] = grid["ngram_range"].map(lambda r: f"{r[0]},{r[1]}")
-    return pd.DataFrame(results), grid, pd.concat(predictions, ignore_index=True), chosen
+    return (pd.DataFrame(results), pd.DataFrame(fold_scores), grid,
+            pd.concat(predictions, ignore_index=True), chosen)
 
 
 def to_json_records(frame: pd.DataFrame) -> list[dict]:
     return frame.astype(object).where(frame.notna(), None).to_dict(orient="records")
+
+
+def start_wandb(run_name: str, config: dict) -> wandb.sdk.wandb_run.Run:
+    """W&B run with key and entity from .env; console capture off so only logged tables leave."""
+    load_dotenv(ROOT / ".env", override=True)
+    assert os.getenv("WANDB_API_KEY"), "WANDB_API_KEY is not set in .env"
+    return wandb.init(
+        project=os.getenv("WANDB_PROJECT") or WANDB_PROJECT,
+        entity=os.getenv("WANDB_ENTITY") or None,
+        name=run_name,
+        config=config,
+        settings=wandb.Settings(console="off"),
+    )
 
 
 def main() -> None:
@@ -274,6 +310,7 @@ def main() -> None:
                         help="time one setting on SFT, binary; write nothing")
     parser.add_argument("--text", choices=list(TEXT_MODES), default="clean",
                         help="TF-IDF input: clean model text or the full raw transcript")
+    parser.add_argument("--no-wandb", action="store_true", help="disable Weights & Biases logging")
     args = parser.parse_args()
     outputs = TEXT_MODES[args.text]
     cv_path = RESULTS_DIR / outputs["cv"]
@@ -287,13 +324,17 @@ def main() -> None:
 
     run_dir = RUNS_DIR / f"SpeechCI_SystemA_{outputs['run']}_{datetime.now():%Y%m%d_%H%M%S}"
     run_dir.mkdir(parents=True)
+    wandb_run = None if args.no_wandb else start_wandb(
+        run_dir.name, {"grid": [asdict(s) for s in GRID], "text": args.text}
+    )
     log = RunLog()
     log(f"Run folder: {run_dir.relative_to(ROOT).as_posix()}")
     log(f"{data['participant_id'].nunique()} participants, {len(data)} transcripts, "
         f"{len(speech_cols)} speech_* features, {len(GRID)} settings")
 
-    results, grid, predictions, chosen = full_run(data, speech_cols, log)
+    results, fold_scores, grid, predictions, chosen = full_run(data, speech_cols, log)
     results = results.round(3)
+    fold_scores = fold_scores.round(3)
     elapsed = time.perf_counter() - start
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -323,6 +364,14 @@ def main() -> None:
     log(results.to_string(index=False))
     log(f"\nTotal elapsed: {elapsed:.1f} s")
     (run_dir / "log.txt").write_text("\n".join(log.lines) + "\n", encoding="utf-8")
+
+    if wandb_run:
+        wandb_run.config.update({"chosen": chosen})
+        wandb_run.log({
+            "results": wandb.Table(dataframe=results),
+            "fold_scores": wandb.Table(dataframe=fold_scores),
+        })
+        wandb_run.finish()
 
 
 if __name__ == "__main__":
