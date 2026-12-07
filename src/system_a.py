@@ -24,10 +24,11 @@ import numpy as np
 import pandas as pd
 import wandb
 from dotenv import load_dotenv
+from matplotlib.figure import Figure
 from sklearn.compose import ColumnTransformer
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import f1_score, recall_score, roc_auc_score
+from sklearn.metrics import confusion_matrix, f1_score, recall_score, roc_auc_score, roc_curve
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -49,6 +50,7 @@ INGEST_COLUMNS = ["participant_id", "task", "transcript_path", "label_binary", "
 TASKS = ["SFT", "PFT", "CTD"]
 LABEL_SETS = {"binary": "label_binary", "3class": "label_3class"}
 EXPECTED_CLASSES = {"binary": {0, 1}, "3class": {0, 1, 2}}
+CLASS_NAMES = {"binary": ["HC", "MCI/Dementia"], "3class": ["HC", "MCI", "Dementia"]}
 STYLES = ["all", "labelled", "unlabelled"]
 N_FOLDS = 5
 EXPECTED_PARTICIPANTS = 320
@@ -68,6 +70,17 @@ GRID = [
     for C, ngram_range, min_df in product([0.01, 0.1, 1.0, 10.0], [(1, 1), (1, 2)], [1, 2])
 ]
 TIME_ONE_SETTING = Setting(1.0, (1, 1), 1)
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    """Out-of-fold labels and probabilities for one label set, task and style; kept in memory only."""
+    label_set: str
+    task: str
+    style: str
+    y: np.ndarray
+    proba: np.ndarray
+    classes: np.ndarray
 
 
 class RunLog:
@@ -174,6 +187,12 @@ def compute_metrics(y: np.ndarray, proba: np.ndarray, classes: np.ndarray) -> di
     }
 
 
+def style_masks(frame: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Row masks for all participants and each non-empty transcript style."""
+    masks = {style: (frame["style"] == style).to_numpy() for style in STYLES[1:]}
+    return {"all": np.ones(len(frame), dtype=bool), **{s: m for s, m in masks.items() if m.any()}}
+
+
 def evaluate(
     label_set: str,
     task: str,
@@ -182,14 +201,12 @@ def evaluate(
     y: np.ndarray,
     proba: np.ndarray,
     classes: np.ndarray,
-) -> tuple[list[dict], list[dict]]:
-    """Metric rows for all participants and for each transcript style, plus per-fold scores."""
-    rows, fold_rows = [], []
+) -> tuple[list[dict], list[dict], list[Evaluation]]:
+    """Metric rows for all participants and each transcript style, per-fold scores and evaluations."""
+    rows, fold_rows, evaluations = [], [], []
     folds = frame["fold"].to_numpy()
-    for style in STYLES:
-        mask = np.ones(len(frame), dtype=bool) if style == "all" else (frame["style"] == style).to_numpy()
-        if not mask.any():
-            continue
+    for style, mask in style_masks(frame).items():
+        evaluations.append(Evaluation(label_set, task, style, y[mask], proba[mask], classes))
         keys = {"label_set": label_set, "task": task, "style": style}
         per_fold = []
         for k in range(N_FOLDS):
@@ -212,7 +229,7 @@ def evaluate(
             "auc_fold_mean": fold_scores["auc"].mean(),
             "auc_fold_std": fold_scores["auc"].std(),
         })
-    return rows, fold_rows
+    return rows, fold_rows, evaluations
 
 
 def prediction_frame(
@@ -244,29 +261,35 @@ def time_one(data: pd.DataFrame, speech_cols: list[str]) -> None:
 
 def full_run(
     data: pd.DataFrame, speech_cols: list[str], log: RunLog
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, dict]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, dict], list[Evaluation]]:
     """Grid search per task and label set, then the "all" combination."""
-    results, fold_scores, grid_rows, predictions, chosen = [], [], [], [], {}
+    results, fold_scores, grid_rows, predictions, chosen, evaluations = [], [], [], [], {}, []
     for label_set, label_col in LABEL_SETS.items():
         classes = np.sort(data[label_col].unique())
         task_probas = []
         for task in TASKS:
             frame = task_frame(data, task)
             y = frame[label_col].to_numpy()
+            masks = style_masks(frame)
             best: tuple[Setting, float, np.ndarray] | None = None
             for setting in GRID:
                 proba = oof_proba(frame, label_col, classes, setting, speech_cols)
                 f1 = macro_f1(y, proba, classes)
-                grid_rows.append({"label_set": label_set, "task": task, **asdict(setting), "macro_f1": f1})
+                grid_rows += [
+                    {"label_set": label_set, "task": task, "style": style, **asdict(setting),
+                     "macro_f1": macro_f1(y[mask], proba[mask], classes)}
+                    for style, mask in masks.items()
+                ]
                 if best is None or f1 > best[1]:
                     best = (setting, f1, proba)
             setting, f1, proba = best
             chosen[f"{label_set}/{task}"] = asdict(setting)
             log(f"{label_set} {task}: C={setting.C}, ngram_range={setting.ngram_range}, "
                 f"min_df={setting.min_df}, OOF macro F1 {f1:.3f}")
-            rows, fold_rows = evaluate(label_set, task, setting, frame, y, proba, classes)
+            rows, fold_rows, evals = evaluate(label_set, task, setting, frame, y, proba, classes)
             results += rows
             fold_scores += fold_rows
+            evaluations += evals
             predictions.append(prediction_frame(label_set, task, frame, y, proba, classes))
             task_probas.append((frame, proba))
 
@@ -276,15 +299,16 @@ def full_run(
         proba = np.mean([p for _, p in task_probas], axis=0)
         y = frame[label_col].to_numpy()
         log(f"{label_set} all: OOF macro F1 {macro_f1(y, proba, classes):.3f}")
-        rows, fold_rows = evaluate(label_set, "all", None, frame, y, proba, classes)
+        rows, fold_rows, evals = evaluate(label_set, "all", None, frame, y, proba, classes)
         results += rows
         fold_scores += fold_rows
+        evaluations += evals
         predictions.append(prediction_frame(label_set, "all", frame, y, proba, classes))
 
     grid = pd.DataFrame(grid_rows)
     grid["ngram_range"] = grid["ngram_range"].map(lambda r: f"{r[0]},{r[1]}")
     return (pd.DataFrame(results), pd.DataFrame(fold_scores), grid,
-            pd.concat(predictions, ignore_index=True), chosen)
+            pd.concat(predictions, ignore_index=True), chosen, evaluations)
 
 
 def to_json_records(frame: pd.DataFrame) -> list[dict]:
@@ -302,6 +326,147 @@ def start_wandb(run_name: str, config: dict) -> wandb.sdk.wandb_run.Run:
         config=config,
         settings=wandb.Settings(console="off"),
     )
+
+
+def save_figure(fig: Figure, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+
+
+def fold_scores_png(folds: pd.DataFrame, title: str, path: Path) -> None:
+    fig = Figure(figsize=(6, 4))
+    ax = fig.subplots()
+    x = np.arange(len(folds))
+    ax.bar(x - 0.2, folds["macro_f1"], 0.4, label="macro F1")
+    ax.bar(x + 0.2, folds["auc"], 0.4, label="AUC")
+    ax.set_xticks(x, [f"fold {k}" for k in folds["fold"]])
+    ax.set(ylim=(0, 1), title=title)
+    ax.legend()
+    save_figure(fig, path)
+
+
+def confusion_png(y: np.ndarray, pred: np.ndarray, names: list[str], title: str, path: Path) -> None:
+    matrix = confusion_matrix(y, pred, labels=list(range(len(names))))
+    fig = Figure(figsize=(4.5, 4))
+    ax = fig.subplots()
+    ax.imshow(matrix, cmap="Blues")
+    for (i, j), count in np.ndenumerate(matrix):
+        ax.text(j, i, str(count), ha="center", va="center",
+                color="white" if count > matrix.max() / 2 else "black")
+    ax.set_xticks(range(len(names)), names)
+    ax.set_yticks(range(len(names)), names)
+    ax.set(xlabel="Predicted", ylabel="Actual", title=title)
+    save_figure(fig, path)
+
+
+def roc_png(y: np.ndarray, proba: np.ndarray, names: list[str], title: str, path: Path) -> None:
+    """ROC curve for the positive class (binary) or one-vs-rest curves (3-class)."""
+    fig = Figure(figsize=(5, 4.5))
+    ax = fig.subplots()
+    for i in ([1] if len(names) == 2 else range(len(names))):
+        fpr, tpr, _ = roc_curve(y == i, proba[:, i])
+        ax.plot(fpr, tpr, label=f"{names[i]} (AUC {roc_auc_score(y == i, proba[:, i]):.2f})")
+    ax.plot([0, 1], [0, 1], linestyle="--", color="grey")
+    ax.set(xlabel="False positive rate", ylabel="True positive rate", title=title)
+    ax.legend()
+    save_figure(fig, path)
+
+
+def recall_png(recalls: dict[str, float], title: str, path: Path) -> None:
+    fig = Figure(figsize=(5, 4))
+    ax = fig.subplots()
+    ax.bar(list(recalls), list(recalls.values()))
+    ax.set(ylim=(0, 1), ylabel="Recall", title=title)
+    save_figure(fig, path)
+
+
+def grid_png(grid: pd.DataFrame, title: str, path: Path) -> None:
+    fig = Figure(figsize=(6, 4))
+    ax = fig.subplots()
+    for (ngram_range, min_df), group in grid.groupby(["ngram_range", "min_df"]):
+        ax.plot(group["C"], group["macro_f1"], marker="o", label=f"ngram {ngram_range}, min_df {min_df}")
+    ax.set_xscale("log")
+    ax.set(xlabel="C", ylabel="Out-of-fold macro F1", title=title)
+    ax.legend()
+    save_figure(fig, path)
+
+
+def report_evaluation(
+    ev: Evaluation, folds: pd.DataFrame, plot_dir: Path, wandb_run: wandb.sdk.wandb_run.Run | None
+) -> None:
+    """Fold scores, confusion matrix, ROC and recall plots as PNG and, if enabled, in W&B."""
+    names = CLASS_NAMES[ev.label_set]
+    prefix = f"{ev.label_set}/{ev.task}/{ev.style}"
+    title = f"{ev.label_set}, {ev.task}, {ev.style}"
+    out_dir = plot_dir / ev.label_set / ev.task / ev.style
+    pred = ev.classes[ev.proba.argmax(axis=1)]
+    metrics = compute_metrics(ev.y, ev.proba, ev.classes)
+    recalls = {names[c]: metrics[f"recall_class_{c}"] for c in ev.classes
+               if not np.isnan(metrics[f"recall_class_{c}"])}
+    all_classes_present = len(np.unique(ev.y)) == len(ev.classes)
+
+    fold_scores_png(folds, f"Per-fold scores: {title}", out_dir / "fold_scores.png")
+    confusion_png(ev.y, pred, names, f"Confusion matrix: {title}", out_dir / "confusion_matrix.png")
+    recall_png(recalls, f"Recall per class: {title}", out_dir / "recall.png")
+    if all_classes_present:
+        roc_png(ev.y, ev.proba, names, f"ROC: {title}", out_dir / "roc.png")
+
+    if wandb_run is None:
+        return
+    fold_table = wandb.Table(
+        columns=["fold", "macro_f1", "auc"],
+        data=[[f"fold {r.fold}", r.macro_f1, r.auc] for r in folds.itertuples()],
+    )
+    payload = {
+        f"{prefix}/fold_macro_f1": wandb.plot.bar(fold_table, "fold", "macro_f1",
+                                                  title=f"Per-fold macro F1: {title}"),
+        f"{prefix}/fold_auc": wandb.plot.bar(fold_table, "fold", "auc", title=f"Per-fold AUC: {title}"),
+        f"{prefix}/confusion_matrix": wandb.plot.confusion_matrix(
+            y_true=ev.y.tolist(), preds=pred.tolist(), class_names=names,
+            title=f"Confusion matrix: {title}"),
+        f"{prefix}/recall": wandb.plot.bar(
+            wandb.Table(columns=["class", "recall"], data=[[n, r] for n, r in recalls.items()]),
+            "class", "recall", title=f"Recall per class: {title}"),
+    }
+    if all_classes_present:
+        payload[f"{prefix}/roc"] = wandb.plot.roc_curve(
+            ev.y.tolist(), ev.proba.tolist(), labels=names, title=f"ROC: {title}")
+    wandb_run.log(payload)
+
+
+def report_grid(
+    grid: pd.DataFrame, plot_dir: Path, wandb_run: wandb.sdk.wandb_run.Run | None
+) -> None:
+    """Macro F1 against C for each n-gram and min_df combination, per label set, task and style."""
+    for (label_set, task, style), subset in grid.groupby(["label_set", "task", "style"], sort=False):
+        title = f"{label_set}, {task}, {style}"
+        grid_png(subset, f"Grid: {title}", plot_dir / label_set / task / style / "grid_macro_f1_vs_C.png")
+        if wandb_run is None:
+            continue
+        combos = subset.groupby(["ngram_range", "min_df"])
+        wandb_run.log({f"{label_set}/{task}/{style}/grid_macro_f1_vs_C": wandb.plot.line_series(
+            xs=sorted(subset["C"].unique()),
+            ys=[group.sort_values("C")["macro_f1"].tolist() for _, group in combos],
+            keys=[f"ngram {ngram_range}, min_df {min_df}" for (ngram_range, min_df), _ in combos],
+            title=f"Grid macro F1 vs C: {title}",
+            xname="C",
+        )})
+    if wandb_run is not None:
+        wandb_run.log({"grid": wandb.Table(dataframe=grid)})
+
+
+def report_plots(
+    evaluations: list[Evaluation],
+    fold_scores: pd.DataFrame,
+    grid: pd.DataFrame,
+    plot_dir: Path,
+    wandb_run: wandb.sdk.wandb_run.Run | None,
+) -> None:
+    for ev in evaluations:
+        folds = fold_scores[(fold_scores["label_set"] == ev.label_set) & (fold_scores["task"] == ev.task)
+                            & (fold_scores["style"] == ev.style)]
+        report_evaluation(ev, folds, plot_dir, wandb_run)
+    report_grid(grid, plot_dir, wandb_run)
 
 
 def main() -> None:
@@ -332,14 +497,14 @@ def main() -> None:
     log(f"{data['participant_id'].nunique()} participants, {len(data)} transcripts, "
         f"{len(speech_cols)} speech_* features, {len(GRID)} settings")
 
-    results, fold_scores, grid, predictions, chosen = full_run(data, speech_cols, log)
+    results, fold_scores, grid, predictions, chosen, evaluations = full_run(data, speech_cols, log)
     results = results.round(3)
     fold_scores = fold_scores.round(3)
     elapsed = time.perf_counter() - start
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     results.to_csv(cv_path, index=False)
-    grid.round(4).to_csv(grid_path, index=False)
+    grid[grid["style"] == "all"].drop(columns="style").round(4).to_csv(grid_path, index=False)
     predictions.to_csv(run_dir / "predictions.csv", index=False)
     config = {
         "system": "A",
@@ -365,6 +530,7 @@ def main() -> None:
     log(f"\nTotal elapsed: {elapsed:.1f} s")
     (run_dir / "log.txt").write_text("\n".join(log.lines) + "\n", encoding="utf-8")
 
+    report_plots(evaluations, fold_scores, grid.round(4), run_dir / "plots", wandb_run)
     if wandb_run:
         wandb_run.config.update({"chosen": chosen})
         wandb_run.log({
