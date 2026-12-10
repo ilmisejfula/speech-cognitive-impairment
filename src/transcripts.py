@@ -12,15 +12,28 @@ depends on it is a transcription artefact. Features are split accordingly:
 - format_*: describe the transcription format; for leakage checks only,
   never model features.
 
-Nothing here prints transcript content.
+Nothing here prints transcript content. Only the standard library is imported at
+runtime, so src/transcribe.py can use this module in whisper_env.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+ASR_DIRS = {
+    "whisper": ROOT / "cache" / "asr" / "whisper_large_v3",
+    "crisperwhisper": ROOT / "cache" / "asr" / "crisperwhisper2_turbo",
+}
+CONDITIONS = ["manual", *ASR_DIRS]
 
 SPEAKERS = ("PAT", "OTH")
 
@@ -161,6 +174,26 @@ def format_features(text: str) -> dict[str, float]:
 def summarize(text: str) -> dict[str, float]:
     """One dict per transcript: speech_* features and format_* markers."""
     return {**speech_features(text), **format_features(text)}
+
+
+def condition_texts(ingest: pd.DataFrame, condition: str) -> dict[str, str]:
+    """model_text per recording key (participant_id__task) for one transcript condition.
+
+    ASR conditions assert exactly one JSON per ingest row.
+    """
+    if condition not in CONDITIONS:
+        raise ValueError(f"unknown condition {condition!r}, expected one of {CONDITIONS}")
+    keys = list(ingest["participant_id"] + "__" + ingest["task"])
+    if condition == "manual":
+        return {key: model_text(read_transcript(ROOT / path))
+                for key, path in zip(keys, ingest["transcript_path"])}
+
+    asr_dir = ASR_DIRS[condition]
+    paths = {p.stem: p for p in asr_dir.glob("*.json")}
+    missing, extra = set(keys) - paths.keys(), paths.keys() - set(keys)
+    assert not missing and not extra, \
+        f"{asr_dir.name}: {len(missing)} recordings without JSON, {len(extra)} unexpected JSON files"
+    return {key: model_text(json.loads(paths[key].read_text(encoding="utf-8"))["text"]) for key in keys}
 
 
 if __name__ == "__main__":

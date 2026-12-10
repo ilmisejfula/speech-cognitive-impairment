@@ -27,9 +27,9 @@ from pathlib import Path
 import soundfile as sf
 import torch
 
-ROOT = Path(__file__).resolve().parent.parent
+from transcripts import ASR_DIRS, ROOT
+
 INGEST_PATH = ROOT / "cache" / "ingest.csv"
-ASR_DIR = ROOT / "cache" / "asr"
 SUBSET_SEED = 0
 
 WHISPER_ID = "Systran/faster-whisper-large-v3"
@@ -74,7 +74,7 @@ def whisper_engine() -> Engine:
         ]
         return text, text, words
 
-    return Engine(WHISPER_ID, "faster-whisper", ASR_DIR / "whisper_large_v3", WHISPER_SETTINGS, run)
+    return Engine(WHISPER_ID, "faster-whisper", ASR_DIRS["whisper"], WHISPER_SETTINGS, run)
 
 
 def untag_fillers(text: str) -> str:
@@ -91,7 +91,7 @@ def crisper_engine() -> Engine:
         text_raw = model.transcribe(str(path), **CRISPER_SETTINGS).text
         return untag_fillers(text_raw), text_raw, []
 
-    return Engine(CRISPER_ID, "crisperwhisper-transformers", ASR_DIR / "crisperwhisper2_turbo",
+    return Engine(CRISPER_ID, "crisperwhisper-transformers", ASR_DIRS["crisperwhisper"],
                   CRISPER_SETTINGS, run)
 
 

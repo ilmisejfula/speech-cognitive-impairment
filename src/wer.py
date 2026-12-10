@@ -9,19 +9,12 @@ Usage (from the repo root):
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pandas as pd
 
 import transcripts
+from transcripts import ASR_DIRS, ROOT
 
-ROOT = Path(__file__).resolve().parent.parent
 INGEST_PATH = ROOT / "cache" / "ingest.csv"
-ASR_DIRS = {
-    "whisper_large_v3": ROOT / "cache" / "asr" / "whisper_large_v3",
-    "crisperwhisper2_turbo": ROOT / "cache" / "asr" / "crisperwhisper2_turbo",
-}
 OUT_PATH = ROOT / "results" / "A2_wer.csv"
 INGEST_COLUMNS = ["participant_id", "task", "transcript_path", "diagnosis"]
 GROUP_TYPES = ["task", "diagnosis", "style", "other_speaker"]
@@ -56,15 +49,6 @@ def align_counts(ref: list[str], hyp: list[str]) -> tuple[int, int, int]:
     return substitutions, deletions, insertions
 
 
-def load_hypotheses(asr_dir: Path, keys: set[str]) -> dict[str, str]:
-    """ASR text per recording key; asserts exactly one JSON per ingest row."""
-    paths = {p.stem: p for p in asr_dir.glob("*.json")}
-    missing, extra = keys - paths.keys(), paths.keys() - keys
-    assert not missing and not extra, \
-        f"{asr_dir.name}: {len(missing)} recordings without JSON, {len(extra)} unexpected JSON files"
-    return {key: json.loads(path.read_text(encoding="utf-8"))["text"] for key, path in paths.items()}
-
-
 def manual_references(ingest: pd.DataFrame) -> pd.DataFrame:
     """Reference tokens and group columns per transcript."""
     raw = [transcripts.read_transcript(ROOT / p) for p in ingest["transcript_path"]]
@@ -80,10 +64,10 @@ def manual_references(ingest: pd.DataFrame) -> pd.DataFrame:
 
 
 def score(refs: pd.DataFrame, model: str, hypotheses: dict[str, str]) -> pd.DataFrame:
-    """Per-transcript error counts for one model."""
+    """Per-transcript error counts for one model; hypotheses are already model_text."""
     rows = []
     for row in refs.itertuples(index=False):
-        hyp = transcripts.model_text(hypotheses[row.key]).split()
+        hyp = hypotheses[row.key].split()
         substitutions, deletions, insertions = align_counts(row.ref, hyp)
         rows.append({
             "model": model,
@@ -123,11 +107,11 @@ def summarise(counts: pd.DataFrame) -> pd.DataFrame:
 def main() -> None:
     ingest = pd.read_csv(INGEST_PATH, usecols=INGEST_COLUMNS)
     refs = manual_references(ingest)
-    keys = set(refs["key"])
-    assert len(keys) == len(refs), "duplicate (participant_id, task) rows in ingest"
+    assert refs["key"].nunique() == len(refs), "duplicate (participant_id, task) rows in ingest"
 
     counts = pd.concat(
-        [score(refs, model, load_hypotheses(asr_dir, keys)) for model, asr_dir in ASR_DIRS.items()],
+        [score(refs, asr_dir.name, transcripts.condition_texts(ingest, condition))
+         for condition, asr_dir in ASR_DIRS.items()],
         ignore_index=True,
     )
     summary = summarise(counts)
