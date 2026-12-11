@@ -1,7 +1,7 @@
 """Code and constants shared by the systems.
 
-Inputs, tasks and label sets, run log, participant exclusion, metrics, per-style and per-fold
-scores, plots and W&B.
+Inputs, tasks and label sets, training data and style, run log, participant exclusion, metrics,
+per-style, per-fold and per-seed scores, plots and W&B.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ EXPECTED_CLASSES = {"binary": {0, 1}, "3class": {0, 1, 2}}
 CLASS_NAMES = {"binary": ["HC", "MCI/Dementia"], "3class": ["HC", "MCI", "Dementia"]}
 STYLES = ["all", "labelled", "unlabelled"]
 N_FOLDS = 5
+METRIC_KEYS = ["label_set", "task", "style"]
+SEED_ENSEMBLE = "seed ensemble"
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,35 @@ class RunLog:
     def __call__(self, message: str) -> None:
         print(message)
         self.lines.append(message)
+
+
+def load_training() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """cache/ingest.csv and its training rows with their fold; checks participants, folds and classes."""
+    ingest = pd.read_csv(INGEST_PATH, usecols=INGEST_COLUMNS)
+    folds = pd.read_csv(FOLDS_PATH, usecols=["participant_id", "fold"])
+    data = ingest.merge(folds, on="participant_id", how="inner", validate="m:1").reset_index(drop=True)
+
+    is_train = ingest["split"].astype(str).str.strip().str.lower() == "train"
+    test_ids = set(ingest.loc[~is_train, "participant_id"])
+    assert data["participant_id"].nunique() == EXPECTED_PARTICIPANTS, \
+        f"{data['participant_id'].nunique()} participants, expected {EXPECTED_PARTICIPANTS}"
+    assert len(data) == EXPECTED_ROWS, f"{len(data)} rows, expected {EXPECTED_ROWS}"
+    assert not set(data["participant_id"]) & test_ids, "test participant in folds"
+    assert (data.groupby("participant_id")["fold"].nunique() == 1).all(), "participant in several folds"
+    for label_set, label_col in LABEL_SETS.items():
+        found = set(data[label_col].unique())
+        assert found == EXPECTED_CLASSES[label_set], f"{label_col} values: {sorted(found)}"
+    return ingest, data
+
+
+def transcript_styles(data: pd.DataFrame) -> pd.Series:
+    """labelled or unlabelled per row, from the format of the participant's manual transcripts.
+
+    Used for evaluation only.
+    """
+    raw = [transcripts.read_transcript(ROOT / p) for p in data["transcript_path"]]
+    labelled = pd.Series([transcripts.has_labels(r) for r in raw]).groupby(data["participant_id"]).any()
+    return data["participant_id"].map(labelled).map({True: "labelled", False: "unlabelled"})
 
 
 def task_frame(data: pd.DataFrame, task: str) -> pd.DataFrame:
@@ -178,6 +209,18 @@ def prediction_frame(
     })
 
 
+def mean_over_seeds(per_seed: pd.DataFrame, first: list[str]) -> pd.DataFrame:
+    """Metric rows averaged over the seeds, plus the standard deviation over the seeds of macro F1 and AUC.
+
+    first are the columns that are the same for every seed (settings and n_participants).
+    """
+    means = [c for c in per_seed.columns if c not in [*METRIC_KEYS, *first, "seed"]]
+    grouped = per_seed.groupby(METRIC_KEYS, sort=False)
+    spread = grouped.agg(macro_f1_seed_std=("macro_f1", "std"), auc_seed_std=("auc", "std"))
+    averaged = grouped.agg({**dict.fromkeys(first, "first"), **dict.fromkeys(means, "mean")})
+    return averaged.join(spread).reset_index()
+
+
 def to_json_records(frame: pd.DataFrame) -> list[dict]:
     return frame.astype(object).where(frame.notna(), None).to_dict(orient="records")
 
@@ -253,14 +296,15 @@ def report_evaluation(
     plot_dir: Path,
     wandb_run: wandb.sdk.wandb_run.Run | None,
     proba_label: str | None = None,
+    key_prefix: str = "",
 ) -> None:
     """Fold scores, confusion matrix, ROC and recall plots as PNG and, if enabled, in W&B.
 
     proba_label names what ev.proba is; it goes into the titles, file names and W&B keys
-    of the plots made from ev.proba.
+    of the plots made from ev.proba. key_prefix goes in front of every W&B key.
     """
     names = CLASS_NAMES[ev.label_set]
-    prefix = f"{ev.label_set}/{ev.task}/{ev.style}"
+    prefix = f"{key_prefix}{ev.label_set}/{ev.task}/{ev.style}"
     title = f"{ev.label_set}, {ev.task}, {ev.style}"
     out_dir = plot_dir / ev.label_set / ev.task / ev.style
     tag = f" ({proba_label})" if proba_label else ""
@@ -307,8 +351,46 @@ def report_plots(
     plot_dir: Path,
     wandb_run: wandb.sdk.wandb_run.Run | None,
     proba_label: str | None = None,
+    key_prefix: str = "",
 ) -> None:
     for ev in evaluations:
         folds = fold_scores[(fold_scores["label_set"] == ev.label_set) & (fold_scores["task"] == ev.task)
                             & (fold_scores["style"] == ev.style)]
-        report_evaluation(ev, folds, plot_dir, wandb_run, proba_label)
+        report_evaluation(ev, folds, plot_dir, wandb_run, proba_label, key_prefix)
+
+
+def seeds_png(scores: pd.DataFrame, title: str, path: Path) -> None:
+    fig = Figure(figsize=(9, 4))
+    axes = fig.subplots(1, 2)
+    tasks = list(dict.fromkeys(scores["task"]))
+    for ax, (metric, label) in zip(axes, [("macro_f1", "Macro F1"), ("auc", "AUC")]):
+        for i, task in enumerate(tasks):
+            values = scores.loc[scores["task"] == task, metric]
+            ax.scatter(np.full(len(values), i), values)
+        ax.set_xticks(range(len(tasks)), tasks)
+        ax.set(ylim=(0, 1), ylabel=label, title=label)
+    fig.suptitle(title)
+    save_figure(fig, path)
+
+
+def report_seeds(
+    seed_scores: pd.DataFrame, plot_dir: Path, wandb_run: wandb.sdk.wandb_run.Run | None
+) -> None:
+    """Spread of macro F1 and AUC over the final seeds per label set and task, all participants."""
+    overall = seed_scores[seed_scores["style"] == "all"]
+    for label_set, subset in overall.groupby("label_set", sort=False):
+        seeds_png(subset, f"Seed spread: {label_set}", plot_dir / label_set / "seed_spread.png")
+        if wandb_run is None:
+            continue
+        for task, group in subset.groupby("task", sort=False):
+            seed_table = wandb.Table(
+                columns=["seed", "macro_f1", "auc"],
+                data=[[str(r.seed), r.macro_f1, r.auc] for r in group.sort_values("seed").itertuples()],
+            )
+            wandb_run.log({
+                f"{label_set}/{task}/seed_{metric}": wandb.plot.bar(
+                    seed_table, "seed", metric, title=f"{label} per seed: {label_set}, {task}")
+                for metric, label in [("macro_f1", "Macro F1"), ("auc", "AUC")]
+            })
+    if wandb_run is not None:
+        wandb_run.log({"seed_scores": wandb.Table(dataframe=seed_scores)})

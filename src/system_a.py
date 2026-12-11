@@ -30,13 +30,10 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
+import pauses
 import transcripts
 from evaluation import (
-    EXPECTED_CLASSES,
-    EXPECTED_PARTICIPANTS,
-    EXPECTED_ROWS,
     FOLDS_PATH,
-    INGEST_COLUMNS,
     INGEST_PATH,
     LABEL_SETS,
     N_FOLDS,
@@ -48,6 +45,7 @@ from evaluation import (
     RunLog,
     evaluate,
     exclude_other_speaker,
+    load_training,
     log_exclusion,
     macro_f1,
     prediction_frame,
@@ -57,6 +55,7 @@ from evaluation import (
     style_masks,
     task_frame,
     to_json_records,
+    transcript_styles,
 )
 
 TEXT_MODES = {
@@ -99,41 +98,39 @@ def load_features(path: Path, ingest: pd.DataFrame) -> pd.DataFrame:
     return features
 
 
-def load_data(text_mode: str) -> tuple[pd.DataFrame, list[str]]:
-    """Training transcripts with fold, labels, style, TF-IDF text and speech_* features.
+def load_pauses() -> pd.DataFrame:
+    """Pause features from src/pauses.py."""
+    path = pauses.OUT_PATH
+    assert path.exists(), f"{path.relative_to(ROOT).as_posix()} not found; run src/pauses.py first"
+    return pd.read_csv(path, usecols=[*pauses.KEY_COLUMNS, *pauses.PAUSE_COLUMNS])
+
+
+def load_data(text_mode: str, with_pauses: bool) -> tuple[pd.DataFrame, list[str]]:
+    """Training transcripts with fold, labels, style, TF-IDF text and speech_* (and pause) features.
 
     Style always comes from the manual transcript's format and is used for evaluation only.
     """
-    ingest = pd.read_csv(INGEST_PATH, usecols=INGEST_COLUMNS)
-    folds = pd.read_csv(FOLDS_PATH, usecols=["participant_id", "fold"])
+    ingest, data = load_training()
     features = load_features(features_path(text_mode), ingest)
     speech_cols = [c for c in features.columns if c.startswith("speech_")]
     features = features[["participant_id", "task", *speech_cols]]
 
-    data = ingest.merge(folds, on="participant_id", how="inner", validate="m:1")
     data = data.merge(features, on=["participant_id", "task"], how="left", validate="1:1")
+    if with_pauses:
+        data = data.merge(load_pauses(), on=pauses.KEY_COLUMNS, how="left", validate="1:1", indicator=True)
+        assert (data.pop("_merge") == "both").all(), "rows without a match in cache/pauses.csv"
+        assert not data[pauses.PAUSE_COLUMNS].isna().any().any(), "missing pause features"
+        speech_cols = [*speech_cols, *pauses.PAUSE_COLUMNS]
     data = data.reset_index(drop=True)
-
-    is_train = ingest["split"].astype(str).str.strip().str.lower() == "train"
-    test_ids = set(ingest.loc[~is_train, "participant_id"])
-    assert data["participant_id"].nunique() == EXPECTED_PARTICIPANTS, \
-        f"{data['participant_id'].nunique()} participants, expected {EXPECTED_PARTICIPANTS}"
-    assert len(data) == EXPECTED_ROWS, f"{len(data)} rows, expected {EXPECTED_ROWS}"
-    assert not set(data["participant_id"]) & test_ids, "test participant in folds"
-    assert (data.groupby("participant_id")["fold"].nunique() == 1).all(), "participant in several folds"
     assert not data[speech_cols].isna().any().any(), "missing speech_* features"
-    for label_set, label_col in LABEL_SETS.items():
-        found = set(data[label_col].unique())
-        assert found == EXPECTED_CLASSES[label_set], f"{label_col} values: {sorted(found)}"
 
-    raw = [transcripts.read_transcript(ROOT / p) for p in data["transcript_path"]]
     if text_mode in transcripts.ASR_DIRS:
         texts = transcripts.condition_texts(ingest, text_mode)
         data["text"] = (data["participant_id"] + "__" + data["task"]).map(texts)
     else:
+        raw = [transcripts.read_transcript(ROOT / p) for p in data["transcript_path"]]
         data["text"] = raw if text_mode == "raw" else [transcripts.model_text(r) for r in raw]
-    labelled = pd.Series([transcripts.has_labels(r) for r in raw]).groupby(data["participant_id"]).any()
-    data["style"] = data["participant_id"].map(labelled).map({True: "labelled", False: "unlabelled"})
+    data["style"] = transcript_styles(data)
     return data, speech_cols
 
 
@@ -291,20 +288,23 @@ def main() -> None:
                         help="TF-IDF input: clean model text, the full raw transcript, or an ASR transcript")
     parser.add_argument("--exclude-other-speaker", action="store_true",
                         help="drop participants with another speaker in any manual transcript")
+    parser.add_argument("--with-pauses", action="store_true",
+                        help="add the Whisper pause features from cache/pauses.csv")
     parser.add_argument("--no-wandb", action="store_true", help="disable Weights & Biases logging")
     args = parser.parse_args()
     outputs = TEXT_MODES[args.text]
-    if args.exclude_other_speaker:
+    suffixes = [s for s, on in [("nooth", args.exclude_other_speaker), ("pauses", args.with_pauses)] if on]
+    if suffixes:
         if args.text == "raw":
-            parser.error("--exclude-other-speaker cannot be combined with --text raw")
-        name = f"{outputs['condition']}_nooth"
+            parser.error("--exclude-other-speaker and --with-pauses cannot be combined with --text raw")
+        name = "_".join([outputs["condition"], *suffixes])
         outputs = {**outputs, "cv": f"A3_system_a_cv_{name}.csv", "grid": f"A3_system_a_grid_{name}.csv",
                    "run": f"all_{name}"}
     cv_path = RESULTS_DIR / outputs["cv"]
     grid_path = RESULTS_DIR / outputs["grid"]
 
     start = time.perf_counter()
-    data, speech_cols = load_data(args.text)
+    data, speech_cols = load_data(args.text, args.with_pauses)
     exclusion = None
     if args.exclude_other_speaker:
         data, exclusion = exclude_other_speaker(data)
@@ -336,6 +336,8 @@ def main() -> None:
     inputs = [INGEST_PATH, FOLDS_PATH, features_path(args.text)]
     if args.text in transcripts.ASR_DIRS:
         inputs.append(transcripts.ASR_DIRS[args.text])
+    if args.with_pauses:
+        inputs.append(pauses.OUT_PATH)
     config = {
         "system": "A",
         "inputs": [p.relative_to(ROOT).as_posix() for p in inputs],
@@ -353,6 +355,8 @@ def main() -> None:
     }
     if exclusion:
         config["exclude_other_speaker"] = exclusion
+    if args.with_pauses:
+        config["pauses"] = {"pause_min_s": pauses.PAUSE_MIN_S, "long_pause_min_s": pauses.LONG_PAUSE_MIN_S}
     (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     metrics = {"results": to_json_records(results), "elapsed_s": round(elapsed, 1)}
     (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")

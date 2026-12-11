@@ -181,6 +181,17 @@ def summarize(text: str) -> dict[str, float]:
     return {**speech_features(text), **format_features(text)}
 
 
+def asr_paths(ingest: pd.DataFrame, condition: str) -> dict[str, Path]:
+    """JSON path per recording key (participant_id__task) in ingest order; asserts one JSON per ingest row."""
+    keys = list(ingest["participant_id"] + "__" + ingest["task"])
+    asr_dir = ASR_DIRS[condition]
+    paths = {p.stem: p for p in asr_dir.glob("*.json")}
+    missing, extra = set(keys) - paths.keys(), paths.keys() - set(keys)
+    assert not missing and not extra, \
+        f"{asr_dir.name}: {len(missing)} recordings without JSON, {len(extra)} unexpected JSON files"
+    return {key: paths[key] for key in keys}
+
+
 def condition_texts(ingest: pd.DataFrame, condition: str) -> dict[str, str]:
     """model_text per recording key (participant_id__task) for one transcript condition.
 
@@ -188,17 +199,12 @@ def condition_texts(ingest: pd.DataFrame, condition: str) -> dict[str, str]:
     """
     if condition not in CONDITIONS:
         raise ValueError(f"unknown condition {condition!r}, expected one of {CONDITIONS}")
-    keys = list(ingest["participant_id"] + "__" + ingest["task"])
     if condition == "manual":
+        keys = ingest["participant_id"] + "__" + ingest["task"]
         return {key: model_text(read_transcript(ROOT / path))
                 for key, path in zip(keys, ingest["transcript_path"])}
-
-    asr_dir = ASR_DIRS[condition]
-    paths = {p.stem: p for p in asr_dir.glob("*.json")}
-    missing, extra = set(keys) - paths.keys(), paths.keys() - set(keys)
-    assert not missing and not extra, \
-        f"{asr_dir.name}: {len(missing)} recordings without JSON, {len(extra)} unexpected JSON files"
-    return {key: model_text(json.loads(paths[key].read_text(encoding="utf-8"))["text"]) for key in keys}
+    return {key: model_text(json.loads(path.read_text(encoding="utf-8"))["text"])
+            for key, path in asr_paths(ingest, condition).items()}
 
 
 if __name__ == "__main__":

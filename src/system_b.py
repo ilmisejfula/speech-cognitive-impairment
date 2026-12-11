@@ -44,32 +44,34 @@ from transformers.utils import logging as hf_logging
 
 import transcripts
 from evaluation import (
-    EXPECTED_CLASSES,
-    EXPECTED_PARTICIPANTS,
-    EXPECTED_ROWS,
     FOLDS_PATH,
-    INGEST_COLUMNS,
     INGEST_PATH,
     LABEL_SETS,
+    METRIC_KEYS,
     N_FOLDS,
     RESULTS_DIR,
     ROOT,
     RUNS_DIR,
+    SEED_ENSEMBLE,
     TASKS,
     Evaluation,
     RunLog,
     compute_metrics,
     evaluate,
     exclude_other_speaker,
+    load_training,
     log_exclusion,
     macro_f1,
+    mean_over_seeds,
     prediction_frame,
     report_plots,
+    report_seeds,
     save_figure,
     start_wandb,
     style_masks,
     task_frame,
     to_json_records,
+    transcript_styles,
 )
 
 if TYPE_CHECKING:
@@ -77,8 +79,6 @@ if TYPE_CHECKING:
 
 GRID_PATH = RESULTS_DIR / "A3_system_b_grid_manual.csv"
 PROGRESS_DIR = ROOT / "cache" / "system_b"
-SEED_ENSEMBLE = "seed ensemble"
-METRIC_KEYS = ["label_set", "task", "style"]
 
 MODEL_NAME = "distilbert-base-uncased"
 MAX_LENGTH = 512
@@ -155,26 +155,10 @@ def load_data(condition: str) -> pd.DataFrame:
 
     Style always comes from the manual transcript's format and is used for evaluation only.
     """
-    ingest = pd.read_csv(INGEST_PATH, usecols=INGEST_COLUMNS)
-    folds = pd.read_csv(FOLDS_PATH, usecols=["participant_id", "fold"])
-    data = ingest.merge(folds, on="participant_id", how="inner", validate="m:1").reset_index(drop=True)
-
-    is_train = ingest["split"].astype(str).str.strip().str.lower() == "train"
-    test_ids = set(ingest.loc[~is_train, "participant_id"])
-    assert data["participant_id"].nunique() == EXPECTED_PARTICIPANTS, \
-        f"{data['participant_id'].nunique()} participants, expected {EXPECTED_PARTICIPANTS}"
-    assert len(data) == EXPECTED_ROWS, f"{len(data)} rows, expected {EXPECTED_ROWS}"
-    assert not set(data["participant_id"]) & test_ids, "test participant in folds"
-    assert (data.groupby("participant_id")["fold"].nunique() == 1).all(), "participant in several folds"
-    for label_set, label_col in LABEL_SETS.items():
-        found = set(data[label_col].unique())
-        assert found == EXPECTED_CLASSES[label_set], f"{label_col} values: {sorted(found)}"
-
+    ingest, data = load_training()
     texts = transcripts.condition_texts(ingest, condition)
     data["text"] = (data["participant_id"] + "__" + data["task"]).map(texts)
-    raw = [transcripts.read_transcript(ROOT / p) for p in data["transcript_path"]]
-    labelled = pd.Series([transcripts.has_labels(r) for r in raw]).groupby(data["participant_id"]).any()
-    data["style"] = data["participant_id"].map(labelled).map({True: "labelled", False: "unlabelled"})
+    data["style"] = transcript_styles(data)
     return data
 
 
@@ -471,18 +455,9 @@ def summarise(
     fold_scores = pd.DataFrame(seed_folds).groupby([*METRIC_KEYS, "fold"], sort=False).agg(
         n_participants=("n_participants", "first"), macro_f1=("macro_f1", "mean"), auc=("auc", "mean"),
     ).reset_index()
-    return (mean_over_seeds(per_seed), fold_scores, per_seed[[*METRIC_KEYS, "seed", "macro_f1", "auc"]],
+    averaged = mean_over_seeds(per_seed, [*setting_columns(None), "n_participants"])
+    return (averaged, fold_scores, per_seed[[*METRIC_KEYS, "seed", "macro_f1", "auc"]],
             pd.concat(predictions, ignore_index=True), evaluations)
-
-
-def mean_over_seeds(per_seed: pd.DataFrame) -> pd.DataFrame:
-    """Metric rows averaged over the seeds, plus the standard deviation over the seeds of macro F1 and AUC."""
-    first = [*setting_columns(None), "n_participants"]
-    means = [c for c in per_seed.columns if c not in [*METRIC_KEYS, *first, "seed"]]
-    grouped = per_seed.groupby(METRIC_KEYS, sort=False)
-    spread = grouped.agg(macro_f1_seed_std=("macro_f1", "std"), auc_seed_std=("auc", "std"))
-    averaged = grouped.agg({**dict.fromkeys(first, "first"), **dict.fromkeys(means, "mean")})
-    return averaged.join(spread).reset_index()
 
 
 def time_one(windows: dict[str, TaskWindows], collator: DataCollatorWithPadding) -> None:
@@ -569,43 +544,6 @@ def report_grid(grid: pd.DataFrame, plot_dir: Path, wandb_run: wandb.sdk.wandb_r
         )})
     if wandb_run is not None:
         wandb_run.log({"grid": wandb.Table(dataframe=grid)})
-
-
-def seeds_png(scores: pd.DataFrame, title: str, path: Path) -> None:
-    fig = Figure(figsize=(9, 4))
-    axes = fig.subplots(1, 2)
-    tasks = list(dict.fromkeys(scores["task"]))
-    for ax, (metric, label) in zip(axes, [("macro_f1", "Macro F1"), ("auc", "AUC")]):
-        for i, task in enumerate(tasks):
-            values = scores.loc[scores["task"] == task, metric]
-            ax.scatter(np.full(len(values), i), values)
-        ax.set_xticks(range(len(tasks)), tasks)
-        ax.set(ylim=(0, 1), ylabel=label, title=label)
-    fig.suptitle(title)
-    save_figure(fig, path)
-
-
-def report_seeds(
-    seed_scores: pd.DataFrame, plot_dir: Path, wandb_run: wandb.sdk.wandb_run.Run | None
-) -> None:
-    """Spread of macro F1 and AUC over the final seeds per label set and task, all participants."""
-    overall = seed_scores[seed_scores["style"] == "all"]
-    for label_set, subset in overall.groupby("label_set", sort=False):
-        seeds_png(subset, f"Seed spread: {label_set}", plot_dir / label_set / "seed_spread.png")
-        if wandb_run is None:
-            continue
-        for task, group in subset.groupby("task", sort=False):
-            seed_table = wandb.Table(
-                columns=["seed", "macro_f1", "auc"],
-                data=[[str(r.seed), r.macro_f1, r.auc] for r in group.sort_values("seed").itertuples()],
-            )
-            wandb_run.log({
-                f"{label_set}/{task}/seed_{metric}": wandb.plot.bar(
-                    seed_table, "seed", metric, title=f"{label} per seed: {label_set}, {task}")
-                for metric, label in [("macro_f1", "Macro F1"), ("auc", "AUC")]
-            })
-    if wandb_run is not None:
-        wandb_run.log({"seed_scores": wandb.Table(dataframe=seed_scores)})
 
 
 def main() -> None:
