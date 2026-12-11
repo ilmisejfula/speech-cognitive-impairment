@@ -80,6 +80,16 @@ def load_training() -> tuple[pd.DataFrame, pd.DataFrame]:
     return ingest, data
 
 
+def load_recording_csv(path: Path, ingest: pd.DataFrame, script: str) -> pd.DataFrame:
+    """Per-recording CSV written by src/<script>; asserts one row per ingest row."""
+    assert path.exists(), f"{path.relative_to(ROOT).as_posix()} not found; run src/{script} first"
+    table = pd.read_csv(path)
+    keys = ingest["participant_id"] + "__" + ingest["task"]
+    assert sorted(table["participant_id"] + "__" + table["task"]) == sorted(keys), \
+        f"{path.name}: rows do not match cache/ingest.csv one to one"
+    return table
+
+
 def transcript_styles(data: pd.DataFrame) -> pd.Series:
     """labelled or unlabelled per row, from the format of the participant's manual transcripts.
 

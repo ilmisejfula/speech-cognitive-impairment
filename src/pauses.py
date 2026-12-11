@@ -3,6 +3,7 @@
 Reads participant_id and task from cache/ingest.csv and only the start and end times in the
 "words" list of each Whisper JSON file; writes cache/pauses.csv. Word text is never written or
 printed, and no labels or other metadata are read or written.
+Thresholds (pause 0.5 s, long pause 1.5 s) follow arXiv 2106.15684 (dementia recognition, pause features).
 
 Usage (from the repo root):
     python src/pauses.py
@@ -20,8 +21,8 @@ from evaluation import INGEST_PATH, ROOT, TASKS
 
 OUT_PATH = ROOT / "cache" / "pauses.csv"
 KEY_COLUMNS = ["participant_id", "task"]
-PAUSE_MIN_S = 0.25
-LONG_PAUSE_MIN_S = 2.0
+PAUSE_MIN_S = 0.5
+LONG_PAUSE_MIN_S = 1.5
 PAUSE_COLUMNS = ["pause_per_min", "pause_mean_s", "pause_ratio", "long_pause_per_min"]
 
 

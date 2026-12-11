@@ -9,6 +9,8 @@ Usage (from the repo root):
 
 from __future__ import annotations
 
+from collections import Counter
+
 import pandas as pd
 
 import transcripts
@@ -21,8 +23,11 @@ GROUP_TYPES = ["task", "diagnosis", "style", "other_speaker"]
 COUNT_COLUMNS = ["ref_words", "substitutions", "deletions", "insertions", "ref_um", "hyp_um"]
 
 
-def align_counts(ref: list[str], hyp: list[str]) -> tuple[int, int, int]:
-    """Substitutions, deletions and insertions of a minimum-cost word alignment."""
+def align(ref: list[str], hyp: list[str]) -> list[tuple[str, int, int]]:
+    """Minimum-cost word alignment as (operation, ref index, hyp index), from the end backwards.
+
+    operation is "match", "substitution", "deletion" (hyp index -1) or "insertion" (ref index -1).
+    """
     n, m = len(ref), len(hyp)
     d = [[0] * (m + 1) for _ in range(n + 1)]
     for i in range(n + 1):
@@ -34,19 +39,25 @@ def align_counts(ref: list[str], hyp: list[str]) -> tuple[int, int, int]:
         for j in range(1, m + 1):
             row[j] = min(prev[j - 1] + (word != hyp[j - 1]), prev[j] + 1, row[j - 1] + 1)
 
-    substitutions = deletions = insertions = 0
+    operations = []
     i, j = n, m
     while i > 0 or j > 0:
         if i > 0 and j > 0 and d[i][j] == d[i - 1][j - 1] + (ref[i - 1] != hyp[j - 1]):
-            substitutions += ref[i - 1] != hyp[j - 1]
+            operations.append(("substitution" if ref[i - 1] != hyp[j - 1] else "match", i - 1, j - 1))
             i, j = i - 1, j - 1
         elif i > 0 and d[i][j] == d[i - 1][j] + 1:
-            deletions += 1
+            operations.append(("deletion", i - 1, -1))
             i -= 1
         else:
-            insertions += 1
+            operations.append(("insertion", -1, j - 1))
             j -= 1
-    return substitutions, deletions, insertions
+    return operations
+
+
+def align_counts(ref: list[str], hyp: list[str]) -> tuple[int, int, int]:
+    """Substitutions, deletions and insertions of a minimum-cost word alignment."""
+    counts = Counter(operation for operation, _, _ in align(ref, hyp))
+    return counts["substitution"], counts["deletion"], counts["insertion"]
 
 
 def manual_references(ingest: pd.DataFrame) -> pd.DataFrame:

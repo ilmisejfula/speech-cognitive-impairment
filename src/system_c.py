@@ -50,6 +50,7 @@ from evaluation import (
     RunLog,
     evaluate,
     exclude_other_speaker,
+    load_recording_csv,
     load_training,
     log_exclusion,
     macro_f1,
@@ -74,14 +75,9 @@ AUDIO_PREFIX = "audio/"
 
 def load_embeddings(ingest: pd.DataFrame) -> pd.DataFrame:
     """WavLM embeddings from src/audio_embed.py; asserts one row per ingest row."""
-    path = audio_embed.OUT_PATH
-    assert path.exists(), f"{path.relative_to(ROOT).as_posix()} not found; run src/audio_embed.py first"
-    embeddings = pd.read_csv(path)
+    embeddings = load_recording_csv(audio_embed.OUT_PATH, ingest, "audio_embed.py")
     assert embeddings.columns.tolist() == [*audio_embed.KEY_COLUMNS, *audio_embed.EMBED_COLUMNS], \
-        f"{path.name}: unexpected columns"
-    keys = ingest["participant_id"] + "__" + ingest["task"]
-    assert sorted(embeddings["participant_id"] + "__" + embeddings["task"]) == sorted(keys), \
-        f"{path.name}: rows do not match cache/ingest.csv one to one"
+        f"{audio_embed.OUT_PATH.name}: unexpected columns"
     return embeddings
 
 

@@ -45,6 +45,7 @@ from evaluation import (
     RunLog,
     evaluate,
     exclude_other_speaker,
+    load_recording_csv,
     load_training,
     log_exclusion,
     macro_f1,
@@ -88,16 +89,6 @@ def features_path(text_mode: str) -> Path:
     return ROOT / "cache" / f"features_{TEXT_MODES[text_mode]['condition']}.csv"
 
 
-def load_features(path: Path, ingest: pd.DataFrame) -> pd.DataFrame:
-    """speech_* features from src/features.py; asserts one row per ingest row."""
-    assert path.exists(), f"{path.relative_to(ROOT).as_posix()} not found; run src/features.py first"
-    features = pd.read_csv(path)
-    keys = ingest["participant_id"] + "__" + ingest["task"]
-    assert sorted(features["participant_id"] + "__" + features["task"]) == sorted(keys), \
-        f"{path.name}: rows do not match cache/ingest.csv one to one"
-    return features
-
-
 def load_pauses() -> pd.DataFrame:
     """Pause features from src/pauses.py."""
     path = pauses.OUT_PATH
@@ -111,7 +102,7 @@ def load_data(text_mode: str, with_pauses: bool) -> tuple[pd.DataFrame, list[str
     Style always comes from the manual transcript's format and is used for evaluation only.
     """
     ingest, data = load_training()
-    features = load_features(features_path(text_mode), ingest)
+    features = load_recording_csv(features_path(text_mode), ingest, "features.py")
     speech_cols = [c for c in features.columns if c.startswith("speech_")]
     features = features[["participant_id", "task", *speech_cols]]
 
