@@ -1,14 +1,19 @@
 """Leakage checks on the training split, using the participant-level folds.
 
-Test 1: do transcription-format markers predict impairment?
+Test 1: do transcription-format markers predict impairment? (manual transcripts only)
 Test 2: among healthy controls, does cleaned text still predict transcript style?
+
+With --text whisper or crisperwhisper only test 2 runs, on that condition's text and
+speech_* features; the transcript style always comes from the manual transcript's format.
 
 Usage (from the repo root):
     python src/leakage_check.py
+    python src/leakage_check.py --text whisper
 """
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -24,8 +29,8 @@ import transcripts
 ROOT = Path(__file__).resolve().parent.parent
 INGEST_PATH = ROOT / "cache" / "ingest.csv"
 FOLDS_PATH = ROOT / "cache" / "folds.csv"
-FEATURES_PATH = ROOT / "cache" / "features_manual.csv"
-OUT_PATH = ROOT / "results" / "A2_leakage_check.csv"
+RESULTS_DIR = ROOT / "results"
+OUT_PATH = RESULTS_DIR / "A2_leakage_check.csv"
 
 INGEST_COLUMNS = ["participant_id", "task", "transcript_path", "label_binary", "split"]
 TASKS = ["SFT", "PFT", "CTD"]
@@ -46,11 +51,14 @@ PUNCTUATION = {
 }
 
 
-def load_data() -> pd.DataFrame:
-    """Training transcripts with fold, label, speech_* features and raw text."""
+def load_data(condition: str) -> pd.DataFrame:
+    """Training transcripts with fold, label, the condition's speech_* features and model text, and raw text.
+
+    raw is always the manual transcript.
+    """
     ingest = pd.read_csv(INGEST_PATH, usecols=INGEST_COLUMNS)
     folds = pd.read_csv(FOLDS_PATH, usecols=["participant_id", "fold"])
-    features = pd.read_csv(FEATURES_PATH)
+    features = pd.read_csv(ROOT / "cache" / f"features_{condition}.csv")
     speech_cols = [c for c in features.columns if c.startswith("speech_")]
     features = features[["participant_id", "task", *speech_cols]]
 
@@ -69,6 +77,8 @@ def load_data() -> pd.DataFrame:
         f"label_binary is not binary: {sorted(data['label_binary'].unique())}"
 
     data["raw"] = [transcripts.read_transcript(ROOT / p) for p in data["transcript_path"]]
+    texts = transcripts.condition_texts(ingest, condition)
+    data["model_text"] = (data["participant_id"] + "__" + data["task"]).map(texts)
     return data.reset_index(drop=True)
 
 
@@ -154,28 +164,36 @@ def format_test(data: pd.DataFrame) -> list[dict]:
     return evaluate("format_predicts_impairment", "format_markers", data, features, data["label_binary"])
 
 
-def style_test(data: pd.DataFrame) -> list[dict]:
-    """Test 2: cleaned text predicts transcript style among healthy controls."""
+def style_test(data: pd.DataFrame, condition: str) -> list[dict]:
+    """Test 2: cleaned text of the condition predicts transcript style among healthy controls."""
     labelled = data.assign(labelled=data["raw"].map(transcripts.has_labels))
     style = labelled.groupby("participant_id")["labelled"].any().astype(int)
     hc = data[data["label_binary"] == HEALTHY].reset_index(drop=True)
     target = hc["participant_id"].map(style)
 
     speech_cols = [c for c in hc.columns if c.startswith("speech_")]
-    text = pd.Series([transcripts.model_text(raw) for raw in hc["raw"]], name="model_text")
     return [
-        *evaluate("clean_predicts_style_hc", "speech_manual", hc, hc[speech_cols], target),
-        *evaluate("clean_predicts_style_hc", "tfidf_model_text", hc, text, target),
+        *evaluate("clean_predicts_style_hc", f"speech_{condition}", hc, hc[speech_cols], target),
+        *evaluate("clean_predicts_style_hc", "tfidf_model_text", hc, hc["model_text"], target),
     ]
 
 
 def main() -> None:
-    data = load_data()
-    results = pd.DataFrame([*format_test(data), *style_test(data)]).round(3)
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    results.to_csv(OUT_PATH, index=False)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--text", choices=transcripts.CONDITIONS, default="manual",
+                        help="transcript condition of the text and speech_* features in the style test")
+    args = parser.parse_args()
+
+    data = load_data(args.text)
+    if args.text == "manual":
+        rows, out_path = [*format_test(data), *style_test(data, args.text)], OUT_PATH
+    else:
+        rows, out_path = style_test(data, args.text), RESULTS_DIR / f"A3_leakage_style_{args.text}.csv"
+    results = pd.DataFrame(rows).round(3)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    results.to_csv(out_path, index=False)
     print(results.to_string(index=False))
-    print(f"\nSaved {OUT_PATH.relative_to(ROOT).as_posix()}")
+    print(f"\nSaved {out_path.relative_to(ROOT).as_posix()}")
 
 
 if __name__ == "__main__":

@@ -3,8 +3,8 @@ format_predicts_impairment,format_markers,all,960,0.745,0.02,5,0.496
 format_predicts_impairment,format_markers,SFT,320,0.77,0.042,5,0.512
 format_predicts_impairment,format_markers,PFT,320,0.749,0.042,5,0.528
 format_predicts_impairment,format_markers,CTD,320,0.724,0.035,5,0.523
-clean_predicts_style_hc,speech_manual,all,480,0.569,0.069,5,0.501
-clean_predicts_style_hc,speech_manual,SFT,160,0.591,0.089,5,0.421
+clean_predicts_style_hc,speech_manual,all,480,0.569,0.075,5,0.513
+clean_predicts_style_hc,speech_manual,SFT,160,0.55,0.103,5,0.421
 clean_predicts_style_hc,speech_manual,PFT,160,0.616,0.088,5,0.611
 clean_predicts_style_hc,speech_manual,CTD,160,0.636,0.039,5,0.338
 clean_predicts_style_hc,tfidf_model_text,all,480,0.688,0.047,5,0.534

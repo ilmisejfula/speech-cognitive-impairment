@@ -1,0 +1,9 @@
+test,feature_set,task,n_rows,auc_mean,auc_std,n_folds_used,auc_shuffled_mean
+clean_predicts_style_hc,speech_whisper,all,480,0.492,0.049,5,0.537
+clean_predicts_style_hc,speech_whisper,SFT,160,0.499,0.058,5,0.406
+clean_predicts_style_hc,speech_whisper,PFT,160,0.482,0.088,5,0.594
+clean_predicts_style_hc,speech_whisper,CTD,160,0.572,0.078,5,0.521
+clean_predicts_style_hc,tfidf_model_text,all,480,0.589,0.046,5,0.461
+clean_predicts_style_hc,tfidf_model_text,SFT,160,0.507,0.081,5,0.408
+clean_predicts_style_hc,tfidf_model_text,PFT,160,0.552,0.084,5,0.539
+clean_predicts_style_hc,tfidf_model_text,CTD,160,0.683,0.068,5,0.575
