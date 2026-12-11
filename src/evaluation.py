@@ -1,4 +1,7 @@
-"""Evaluation and reporting shared by the systems: metrics, per-style and per-fold scores, plots, W&B."""
+"""Code and constants shared by the systems.
+
+Inputs, tasks and label sets, run log, metrics, per-style and per-fold scores, plots and W&B.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +17,18 @@ from matplotlib.figure import Figure
 from sklearn.metrics import confusion_matrix, f1_score, recall_score, roc_auc_score, roc_curve
 
 ROOT = Path(__file__).resolve().parent.parent
+INGEST_PATH = ROOT / "cache" / "ingest.csv"
+FOLDS_PATH = ROOT / "cache" / "folds.csv"
+RESULTS_DIR = ROOT / "results"
+RUNS_DIR = ROOT / "runs"
 WANDB_PROJECT = "speech-cognitive-impairment"
+
+INGEST_COLUMNS = ["participant_id", "task", "transcript_path", "label_binary", "label_3class", "split"]
+EXPECTED_PARTICIPANTS = 320
+EXPECTED_ROWS = 960
+TASKS = ["SFT", "PFT", "CTD"]
+LABEL_SETS = {"binary": "label_binary", "3class": "label_3class"}
+EXPECTED_CLASSES = {"binary": {0, 1}, "3class": {0, 1, 2}}
 CLASS_NAMES = {"binary": ["HC", "MCI/Dementia"], "3class": ["HC", "MCI", "Dementia"]}
 STYLES = ["all", "labelled", "unlabelled"]
 N_FOLDS = 5
@@ -29,6 +43,21 @@ class Evaluation:
     y: np.ndarray
     proba: np.ndarray
     classes: np.ndarray
+
+
+class RunLog:
+    """Prints messages and keeps them for log.txt."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def __call__(self, message: str) -> None:
+        print(message)
+        self.lines.append(message)
+
+
+def task_frame(data: pd.DataFrame, task: str) -> pd.DataFrame:
+    return data[data["task"] == task].sort_values("participant_id").reset_index(drop=True)
 
 
 def macro_f1(y: np.ndarray, proba: np.ndarray, classes: np.ndarray) -> float:
@@ -183,13 +212,23 @@ def recall_png(recalls: dict[str, float], title: str, path: Path) -> None:
 
 
 def report_evaluation(
-    ev: Evaluation, folds: pd.DataFrame, plot_dir: Path, wandb_run: wandb.sdk.wandb_run.Run | None
+    ev: Evaluation,
+    folds: pd.DataFrame,
+    plot_dir: Path,
+    wandb_run: wandb.sdk.wandb_run.Run | None,
+    proba_label: str | None = None,
 ) -> None:
-    """Fold scores, confusion matrix, ROC and recall plots as PNG and, if enabled, in W&B."""
+    """Fold scores, confusion matrix, ROC and recall plots as PNG and, if enabled, in W&B.
+
+    proba_label names what ev.proba is; it goes into the titles, file names and W&B keys
+    of the plots made from ev.proba.
+    """
     names = CLASS_NAMES[ev.label_set]
     prefix = f"{ev.label_set}/{ev.task}/{ev.style}"
     title = f"{ev.label_set}, {ev.task}, {ev.style}"
     out_dir = plot_dir / ev.label_set / ev.task / ev.style
+    tag = f" ({proba_label})" if proba_label else ""
+    suffix = f"_{proba_label.replace(' ', '_')}" if proba_label else ""
     pred = ev.classes[ev.proba.argmax(axis=1)]
     metrics = compute_metrics(ev.y, ev.proba, ev.classes)
     recalls = {names[c]: metrics[f"recall_class_{c}"] for c in ev.classes
@@ -197,10 +236,11 @@ def report_evaluation(
     all_classes_present = len(np.unique(ev.y)) == len(ev.classes)
 
     fold_scores_png(folds, f"Per-fold scores: {title}", out_dir / "fold_scores.png")
-    confusion_png(ev.y, pred, names, f"Confusion matrix: {title}", out_dir / "confusion_matrix.png")
-    recall_png(recalls, f"Recall per class: {title}", out_dir / "recall.png")
+    confusion_png(ev.y, pred, names, f"Confusion matrix{tag}: {title}",
+                  out_dir / f"confusion_matrix{suffix}.png")
+    recall_png(recalls, f"Recall per class{tag}: {title}", out_dir / f"recall{suffix}.png")
     if all_classes_present:
-        roc_png(ev.y, ev.proba, names, f"ROC: {title}", out_dir / "roc.png")
+        roc_png(ev.y, ev.proba, names, f"ROC{tag}: {title}", out_dir / f"roc{suffix}.png")
 
     if wandb_run is None:
         return
@@ -212,16 +252,16 @@ def report_evaluation(
         f"{prefix}/fold_macro_f1": wandb.plot.bar(fold_table, "fold", "macro_f1",
                                                   title=f"Per-fold macro F1: {title}"),
         f"{prefix}/fold_auc": wandb.plot.bar(fold_table, "fold", "auc", title=f"Per-fold AUC: {title}"),
-        f"{prefix}/confusion_matrix": wandb.plot.confusion_matrix(
+        f"{prefix}/confusion_matrix{suffix}": wandb.plot.confusion_matrix(
             y_true=ev.y.tolist(), preds=pred.tolist(), class_names=names,
-            title=f"Confusion matrix: {title}"),
-        f"{prefix}/recall": wandb.plot.bar(
+            title=f"Confusion matrix{tag}: {title}"),
+        f"{prefix}/recall{suffix}": wandb.plot.bar(
             wandb.Table(columns=["class", "recall"], data=[[n, r] for n, r in recalls.items()]),
-            "class", "recall", title=f"Recall per class: {title}"),
+            "class", "recall", title=f"Recall per class{tag}: {title}"),
     }
     if all_classes_present:
-        payload[f"{prefix}/roc"] = wandb.plot.roc_curve(
-            ev.y.tolist(), ev.proba.tolist(), labels=names, title=f"ROC: {title}")
+        payload[f"{prefix}/roc{suffix}"] = wandb.plot.roc_curve(
+            ev.y.tolist(), ev.proba.tolist(), labels=names, title=f"ROC{tag}: {title}")
     wandb_run.log(payload)
 
 
@@ -230,8 +270,9 @@ def report_plots(
     fold_scores: pd.DataFrame,
     plot_dir: Path,
     wandb_run: wandb.sdk.wandb_run.Run | None,
+    proba_label: str | None = None,
 ) -> None:
     for ev in evaluations:
         folds = fold_scores[(fold_scores["label_set"] == ev.label_set) & (fold_scores["task"] == ev.task)
                             & (fold_scores["style"] == ev.style)]
-        report_evaluation(ev, folds, plot_dir, wandb_run)
+        report_evaluation(ev, folds, plot_dir, wandb_run, proba_label)

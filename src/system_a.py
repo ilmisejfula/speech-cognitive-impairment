@@ -31,9 +31,20 @@ from sklearn.preprocessing import StandardScaler
 
 import transcripts
 from evaluation import (
+    EXPECTED_CLASSES,
+    EXPECTED_PARTICIPANTS,
+    EXPECTED_ROWS,
+    FOLDS_PATH,
+    INGEST_COLUMNS,
+    INGEST_PATH,
+    LABEL_SETS,
     N_FOLDS,
+    RESULTS_DIR,
     ROOT,
+    RUNS_DIR,
+    TASKS,
     Evaluation,
+    RunLog,
     evaluate,
     macro_f1,
     prediction_frame,
@@ -41,25 +52,15 @@ from evaluation import (
     save_figure,
     start_wandb,
     style_masks,
+    task_frame,
     to_json_records,
 )
 
-INGEST_PATH = ROOT / "cache" / "ingest.csv"
-FOLDS_PATH = ROOT / "cache" / "folds.csv"
 FEATURES_PATH = ROOT / "cache" / "features_manual.csv"
-RESULTS_DIR = ROOT / "results"
-RUNS_DIR = ROOT / "runs"
 TEXT_MODES = {
     "clean": {"cv": "A2_system_a_cv.csv", "grid": "A2_system_a_grid.csv", "run": "all_manual"},
     "raw": {"cv": "A2_system_a_cv_raw.csv", "grid": "A2_system_a_grid_raw.csv", "run": "all_rawmanual"},
 }
-
-INGEST_COLUMNS = ["participant_id", "task", "transcript_path", "label_binary", "label_3class", "split"]
-TASKS = ["SFT", "PFT", "CTD"]
-LABEL_SETS = {"binary": "label_binary", "3class": "label_3class"}
-EXPECTED_CLASSES = {"binary": {0, 1}, "3class": {0, 1, 2}}
-EXPECTED_PARTICIPANTS = 320
-EXPECTED_ROWS = 960
 FORBIDDEN = {"label_binary", "label_3class", "diagnosis", "age", "gender", "mmse", "split"}
 
 
@@ -75,17 +76,6 @@ GRID = [
     for C, ngram_range, min_df in product([0.01, 0.1, 1.0, 10.0], [(1, 1), (1, 2)], [1, 2])
 ]
 TIME_ONE_SETTING = Setting(1.0, (1, 1), 1)
-
-
-class RunLog:
-    """Prints messages and keeps them for log.txt."""
-
-    def __init__(self) -> None:
-        self.lines: list[str] = []
-
-    def __call__(self, message: str) -> None:
-        print(message)
-        self.lines.append(message)
 
 
 def load_data(text_mode: str) -> tuple[pd.DataFrame, list[str]]:
@@ -117,10 +107,6 @@ def load_data(text_mode: str) -> tuple[pd.DataFrame, list[str]]:
     labelled = pd.Series([transcripts.has_labels(r) for r in raw]).groupby(data["participant_id"]).any()
     data["style"] = data["participant_id"].map(labelled).map({True: "labelled", False: "unlabelled"})
     return data, speech_cols
-
-
-def task_frame(data: pd.DataFrame, task: str) -> pd.DataFrame:
-    return data[data["task"] == task].sort_values("participant_id").reset_index(drop=True)
 
 
 def check_features(X: pd.DataFrame) -> None:
