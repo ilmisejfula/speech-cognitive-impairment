@@ -1,14 +1,17 @@
 """Hand-made text features per transcript, computed from transcripts.model_text only.
 
-Reads participant_id, task and transcript_path from cache/ingest.csv and writes
-cache/features_manual.csv. No labels or other metadata are read or written.
+Reads participant_id, task and transcript_path from cache/ingest.csv, takes the text of one
+transcript condition from transcripts.condition_texts and writes cache/features_<text>.csv.
+No labels or other metadata are read or written.
 
 Usage (from the repo root):
     python src/features.py
+    python src/features.py --text whisper
 """
 
 from __future__ import annotations
 
+import argparse
 import time
 from pathlib import Path
 
@@ -22,7 +25,6 @@ import transcripts
 
 ROOT = Path(__file__).resolve().parent.parent
 INGEST_PATH = ROOT / "cache" / "ingest.csv"
-OUT_PATH = ROOT / "cache" / "features_manual.csv"
 INPUT_COLUMNS = ["participant_id", "task", "transcript_path"]
 KEY_COLUMNS = ["participant_id", "task"]
 
@@ -132,12 +134,16 @@ def sft_features(items: list[str], vocab: Vocab) -> dict[str, float]:
     }
 
 
-def build_features(ingest: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
+def features_path(text: str) -> Path:
+    return ROOT / "cache" / f"features_{text}.csv"
+
+
+def build_features(ingest: pd.DataFrame, text: str) -> tuple[pd.DataFrame, int, int]:
     """One row of features per (participant_id, task), plus SFT noun and no-vector counts."""
     nlp = spacy.load("en_core_web_sm", disable=["ner", "lemmatizer"])
     vocab = spacy.load("en_core_web_md").vocab
-    texts = [transcripts.model_text(transcripts.read_transcript(ROOT / p))
-             for p in ingest["transcript_path"]]
+    by_key = transcripts.condition_texts(ingest, text)
+    texts = [by_key[key] for key in ingest["participant_id"] + "__" + ingest["task"]]
     rows = []
     nouns_total = nouns_no_vector = 0
     for task, text, doc in zip(ingest["task"], texts, nlp.pipe(texts, batch_size=64)):
@@ -160,16 +166,22 @@ def build_features(ingest: pd.DataFrame) -> tuple[pd.DataFrame, int, int]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--text", choices=transcripts.CONDITIONS, default="manual",
+                        help="transcript condition the features are computed from")
+    args = parser.parse_args()
+    out_path = features_path(args.text)
+
     start = time.perf_counter()
     ingest = pd.read_csv(INGEST_PATH, usecols=INPUT_COLUMNS)[INPUT_COLUMNS]
-    features, nouns_total, nouns_no_vector = build_features(ingest)
+    features, nouns_total, nouns_no_vector = build_features(ingest, args.text)
 
     assert len(features) == len(ingest), f"{len(features)} rows, expected {len(ingest)}"
     assert not features.duplicated(KEY_COLUMNS).any(), "duplicate (participant_id, task) pairs"
     assert not features.isna().any().any(), "missing values in features"
 
-    features.to_csv(OUT_PATH, index=False)
-    print(f"Saved {OUT_PATH.relative_to(ROOT).as_posix()}: "
+    features.to_csv(out_path, index=False)
+    print(f"Saved {out_path.relative_to(ROOT).as_posix()}: "
           f"{len(features):,} rows, {features.shape[1]} columns, "
           f"{time.perf_counter() - start:.1f} s")
     print(f"SFT noun tokens: {nouns_total:,}; share dropped for no vector: "

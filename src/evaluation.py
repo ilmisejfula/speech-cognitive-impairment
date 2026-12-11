@@ -1,6 +1,7 @@
 """Code and constants shared by the systems.
 
-Inputs, tasks and label sets, run log, metrics, per-style and per-fold scores, plots and W&B.
+Inputs, tasks and label sets, run log, participant exclusion, metrics, per-style and per-fold
+scores, plots and W&B.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ import wandb
 from dotenv import load_dotenv
 from matplotlib.figure import Figure
 from sklearn.metrics import confusion_matrix, f1_score, recall_score, roc_auc_score, roc_curve
+
+import transcripts
 
 ROOT = Path(__file__).resolve().parent.parent
 INGEST_PATH = ROOT / "cache" / "ingest.csv"
@@ -58,6 +61,39 @@ class RunLog:
 
 def task_frame(data: pd.DataFrame, task: str) -> pd.DataFrame:
     return data[data["task"] == task].sort_values("participant_id").reset_index(drop=True)
+
+
+def count_by(values: pd.Series, keys: list) -> dict:
+    counts = values.value_counts()
+    return {key: int(counts.get(key, 0)) for key in keys}
+
+
+def exclude_other_speaker(data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, dict]]:
+    """Drops every participant with another speaker in the manual transcript of any task.
+
+    Returns the remaining rows and the participant counts for the log and config.json.
+    """
+    other = pd.Series([transcripts.has_other_speaker(transcripts.read_transcript(ROOT / p))
+                       for p in data["transcript_path"]], index=data.index)
+    participants = data.drop_duplicates("participant_id").set_index("participant_id")
+    excluded = other.groupby(data["participant_id"]).any().reindex(participants.index)
+    diagnosis = participants["label_3class"].map(dict(enumerate(CLASS_NAMES["3class"])))
+    counts = {
+        "excluded_per_diagnosis": count_by(diagnosis[excluded], CLASS_NAMES["3class"]),
+        "remaining_per_fold": count_by(participants.loc[~excluded, "fold"], list(range(N_FOLDS))),
+        "remaining_per_diagnosis": count_by(diagnosis[~excluded], CLASS_NAMES["3class"]),
+    }
+    kept = data[~data["participant_id"].map(excluded)].reset_index(drop=True)
+    return kept, counts
+
+
+def log_exclusion(counts: dict[str, dict], log: RunLog) -> None:
+    excluded = counts["excluded_per_diagnosis"]
+    log(f"Excluded for another speaker: {sum(excluded.values())} participants ("
+        + ", ".join(f"{name} {n}" for name, n in excluded.items()) + ")")
+    log("Remaining per fold: " + ", ".join(f"fold {k} {n}" for k, n in counts["remaining_per_fold"].items()))
+    log("Remaining per diagnosis: "
+        + ", ".join(f"{name} {n}" for name, n in counts["remaining_per_diagnosis"].items()))
 
 
 def macro_f1(y: np.ndarray, proba: np.ndarray, classes: np.ndarray) -> float:

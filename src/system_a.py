@@ -7,6 +7,7 @@ For each label set and task a 16-setting grid is scored by out-of-fold macro F1;
 Usage (from the repo root):
     python src/system_a.py --time-one
     python src/system_a.py
+    python src/system_a.py --text whisper
 """
 
 from __future__ import annotations
@@ -46,6 +47,8 @@ from evaluation import (
     Evaluation,
     RunLog,
     evaluate,
+    exclude_other_speaker,
+    log_exclusion,
     macro_f1,
     prediction_frame,
     report_plots,
@@ -56,10 +59,14 @@ from evaluation import (
     to_json_records,
 )
 
-FEATURES_PATH = ROOT / "cache" / "features_manual.csv"
 TEXT_MODES = {
-    "clean": {"cv": "A2_system_a_cv.csv", "grid": "A2_system_a_grid.csv", "run": "all_manual"},
-    "raw": {"cv": "A2_system_a_cv_raw.csv", "grid": "A2_system_a_grid_raw.csv", "run": "all_rawmanual"},
+    "clean": {"condition": "manual", "cv": "A2_system_a_cv.csv", "grid": "A2_system_a_grid.csv",
+              "run": "all_manual"},
+    "raw": {"condition": "manual", "cv": "A2_system_a_cv_raw.csv", "grid": "A2_system_a_grid_raw.csv",
+            "run": "all_rawmanual"},
+    **{condition: {"condition": condition, "cv": f"A3_system_a_cv_{condition}.csv",
+                   "grid": f"A3_system_a_grid_{condition}.csv", "run": f"all_{condition}"}
+       for condition in transcripts.ASR_DIRS},
 }
 FORBIDDEN = {"label_binary", "label_3class", "diagnosis", "age", "gender", "mmse", "split"}
 
@@ -78,11 +85,28 @@ GRID = [
 TIME_ONE_SETTING = Setting(1.0, (1, 1), 1)
 
 
+def features_path(text_mode: str) -> Path:
+    return ROOT / "cache" / f"features_{TEXT_MODES[text_mode]['condition']}.csv"
+
+
+def load_features(path: Path, ingest: pd.DataFrame) -> pd.DataFrame:
+    """speech_* features from src/features.py; asserts one row per ingest row."""
+    assert path.exists(), f"{path.relative_to(ROOT).as_posix()} not found; run src/features.py first"
+    features = pd.read_csv(path)
+    keys = ingest["participant_id"] + "__" + ingest["task"]
+    assert sorted(features["participant_id"] + "__" + features["task"]) == sorted(keys), \
+        f"{path.name}: rows do not match cache/ingest.csv one to one"
+    return features
+
+
 def load_data(text_mode: str) -> tuple[pd.DataFrame, list[str]]:
-    """Training transcripts with fold, labels, style, TF-IDF text and speech_* features."""
+    """Training transcripts with fold, labels, style, TF-IDF text and speech_* features.
+
+    Style always comes from the manual transcript's format and is used for evaluation only.
+    """
     ingest = pd.read_csv(INGEST_PATH, usecols=INGEST_COLUMNS)
     folds = pd.read_csv(FOLDS_PATH, usecols=["participant_id", "fold"])
-    features = pd.read_csv(FEATURES_PATH)
+    features = load_features(features_path(text_mode), ingest)
     speech_cols = [c for c in features.columns if c.startswith("speech_")]
     features = features[["participant_id", "task", *speech_cols]]
 
@@ -103,7 +127,11 @@ def load_data(text_mode: str) -> tuple[pd.DataFrame, list[str]]:
         assert found == EXPECTED_CLASSES[label_set], f"{label_col} values: {sorted(found)}"
 
     raw = [transcripts.read_transcript(ROOT / p) for p in data["transcript_path"]]
-    data["text"] = raw if text_mode == "raw" else [transcripts.model_text(r) for r in raw]
+    if text_mode in transcripts.ASR_DIRS:
+        texts = transcripts.condition_texts(ingest, text_mode)
+        data["text"] = (data["participant_id"] + "__" + data["task"]).map(texts)
+    else:
+        data["text"] = raw if text_mode == "raw" else [transcripts.model_text(r) for r in raw]
     labelled = pd.Series([transcripts.has_labels(r) for r in raw]).groupby(data["participant_id"]).any()
     data["style"] = data["participant_id"].map(labelled).map({True: "labelled", False: "unlabelled"})
     return data, speech_cols
@@ -260,15 +288,26 @@ def main() -> None:
     parser.add_argument("--time-one", action="store_true",
                         help="time one setting on SFT, binary; write nothing")
     parser.add_argument("--text", choices=list(TEXT_MODES), default="clean",
-                        help="TF-IDF input: clean model text or the full raw transcript")
+                        help="TF-IDF input: clean model text, the full raw transcript, or an ASR transcript")
+    parser.add_argument("--exclude-other-speaker", action="store_true",
+                        help="drop participants with another speaker in any manual transcript")
     parser.add_argument("--no-wandb", action="store_true", help="disable Weights & Biases logging")
     args = parser.parse_args()
     outputs = TEXT_MODES[args.text]
+    if args.exclude_other_speaker:
+        if args.text == "raw":
+            parser.error("--exclude-other-speaker cannot be combined with --text raw")
+        name = f"{outputs['condition']}_nooth"
+        outputs = {**outputs, "cv": f"A3_system_a_cv_{name}.csv", "grid": f"A3_system_a_grid_{name}.csv",
+                   "run": f"all_{name}"}
     cv_path = RESULTS_DIR / outputs["cv"]
     grid_path = RESULTS_DIR / outputs["grid"]
 
     start = time.perf_counter()
     data, speech_cols = load_data(args.text)
+    exclusion = None
+    if args.exclude_other_speaker:
+        data, exclusion = exclude_other_speaker(data)
     if args.time_one:
         time_one(data, speech_cols)
         return
@@ -282,6 +321,8 @@ def main() -> None:
     log(f"Run folder: {run_dir.relative_to(ROOT).as_posix()}")
     log(f"{data['participant_id'].nunique()} participants, {len(data)} transcripts, "
         f"{len(speech_cols)} speech_* features, {len(GRID)} settings")
+    if exclusion:
+        log_exclusion(exclusion, log)
 
     results, fold_scores, grid, predictions, chosen, evaluations = full_run(data, speech_cols, log)
     results = results.round(3)
@@ -292,9 +333,12 @@ def main() -> None:
     results.to_csv(cv_path, index=False)
     grid[grid["style"] == "all"].drop(columns="style").round(4).to_csv(grid_path, index=False)
     predictions.to_csv(run_dir / "predictions.csv", index=False)
+    inputs = [INGEST_PATH, FOLDS_PATH, features_path(args.text)]
+    if args.text in transcripts.ASR_DIRS:
+        inputs.append(transcripts.ASR_DIRS[args.text])
     config = {
         "system": "A",
-        "inputs": [p.relative_to(ROOT).as_posix() for p in (INGEST_PATH, FOLDS_PATH, FEATURES_PATH)],
+        "inputs": [p.relative_to(ROOT).as_posix() for p in inputs],
         "tasks": TASKS,
         "label_sets": LABEL_SETS,
         "n_folds": N_FOLDS,
@@ -307,6 +351,8 @@ def main() -> None:
         "all_tasks": "mean of the three tasks' out-of-fold probabilities per participant",
         "chosen": chosen,
     }
+    if exclusion:
+        config["exclude_other_speaker"] = exclusion
     (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     metrics = {"results": to_json_records(results), "elapsed_s": round(elapsed, 1)}
     (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")

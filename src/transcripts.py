@@ -101,6 +101,11 @@ def parse_transcript(text: str) -> list[Turn]:
     return [Turn(speaker, "\n".join(parts).strip()) for speaker, parts in turns]
 
 
+def has_other_speaker(text: str) -> bool:
+    """True if any turn is not the participant's, numbered labels such as Oth1 included."""
+    return any(t.speaker != "PAT" for t in parse_transcript(text))
+
+
 def pat_text(text: str) -> str:
     """Raw PAT text (labels removed, annotations kept)."""
     return "\n".join(t.text for t in parse_transcript(text) if t.speaker == "PAT")

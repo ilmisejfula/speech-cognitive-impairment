@@ -60,6 +60,8 @@ from evaluation import (
     RunLog,
     compute_metrics,
     evaluate,
+    exclude_other_speaker,
+    log_exclusion,
     macro_f1,
     prediction_frame,
     report_plots,
@@ -592,17 +594,16 @@ def report_seeds(
         seeds_png(subset, f"Seed spread: {label_set}", plot_dir / label_set / "seed_spread.png")
         if wandb_run is None:
             continue
-        tasks = subset.groupby("task", sort=False)
-        wandb_run.log({
-            f"{label_set}/seed_{metric}": wandb.plot.line_series(
-                xs=sorted(subset["seed"].unique()),
-                ys=[group.sort_values("seed")[metric].tolist() for _, group in tasks],
-                keys=[task for task, _ in tasks],
-                title=f"{label} per seed: {label_set}",
-                xname="seed",
+        for task, group in subset.groupby("task", sort=False):
+            seed_table = wandb.Table(
+                columns=["seed", "macro_f1", "auc"],
+                data=[[str(r.seed), r.macro_f1, r.auc] for r in group.sort_values("seed").itertuples()],
             )
-            for metric, label in [("macro_f1", "Macro F1"), ("auc", "AUC")]
-        })
+            wandb_run.log({
+                f"{label_set}/{task}/seed_{metric}": wandb.plot.bar(
+                    seed_table, "seed", metric, title=f"{label} per seed: {label_set}, {task}")
+                for metric, label in [("macro_f1", "Macro F1"), ("auc", "AUC")]
+            })
     if wandb_run is not None:
         wandb_run.log({"seed_scores": wandb.Table(dataframe=seed_scores)})
 
@@ -615,10 +616,14 @@ def main() -> None:
                         help="time one setting on binary, fold 0, once per task; write nothing")
     parser.add_argument("--final", action="store_true",
                         help="run the chosen setting per task and label set with seeds 42 to 46")
+    parser.add_argument("--exclude-other-speaker", action="store_true",
+                        help="drop participants with another speaker in any manual transcript; --final only")
     parser.add_argument("--no-wandb", action="store_true", help="disable Weights & Biases logging")
     args = parser.parse_args()
     if args.time_one and args.final:
         parser.error("--time-one and --final cannot be combined")
+    if args.exclude_other_speaker and not args.final:
+        parser.error("--exclude-other-speaker runs only with --final")
     if not (args.time_one or args.final) and args.text != "manual":
         parser.error("tuning runs only with --text manual; use --final for the ASR conditions")
     assert torch.cuda.is_available(), "System B needs a CUDA GPU"
@@ -627,6 +632,9 @@ def main() -> None:
     start = time.perf_counter()
     chosen = read_chosen() if args.final else None
     data = load_data(args.text)
+    exclusion = None
+    if args.exclude_other_speaker:
+        data, exclusion = exclude_other_speaker(data)
     tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
     collator = DataCollatorWithPadding(tokenizer)
     windows = {task: tokenize_task(tokenizer, task_frame(data, task)) for task in TASKS}
@@ -636,9 +644,10 @@ def main() -> None:
 
     mode = "final" if args.final else "grid"
     seeds = FINAL_SEEDS if args.final else [TUNING_SEED]
-    cv_path = RESULTS_DIR / f"A3_system_b_cv_{args.text}.csv"
-    progress = Progress(PROGRESS_DIR / f"progress_{mode}_{args.text}.json")
-    run_dir = RUNS_DIR / f"SpeechCI_SystemB_all_{args.text}_{datetime.now():%Y%m%d_%H%M%S}"
+    name = f"{args.text}_nooth" if args.exclude_other_speaker else args.text
+    cv_path = RESULTS_DIR / f"A3_system_b_cv_{name}.csv"
+    progress = Progress(PROGRESS_DIR / f"progress_{mode}_{name}.json")
+    run_dir = RUNS_DIR / f"SpeechCI_SystemB_all_{name}_{datetime.now():%Y%m%d_%H%M%S}"
     run_dir.mkdir(parents=True)
     wandb_run = None if args.no_wandb else start_wandb(run_dir.name, {
         "mode": mode, "text": args.text, "model": MODEL_NAME, "grid": [asdict(s) for s in GRID],
@@ -649,6 +658,8 @@ def main() -> None:
     log(f"{data['participant_id'].nunique()} participants, {len(data)} transcripts, "
         f"{sum(len(tw.windows) for tw in windows.values())} windows, mode {mode}, text {args.text}")
     log(f"Progress file: {progress.path.relative_to(ROOT).as_posix()}, {len(progress.items)} finished runs")
+    if exclusion:
+        log_exclusion(exclusion, log)
 
     if args.final:
         runs, histories = final_runs(data, windows, chosen, progress, collator, log)
@@ -707,6 +718,8 @@ def main() -> None:
         "all_tasks": "mean of the three tasks' out-of-fold probabilities per participant",
         "chosen": chosen_settings,
     }
+    if exclusion:
+        config["exclude_other_speaker"] = exclusion
     (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     metrics = {"results": to_json_records(results), "epoch_history": to_json_records(history),
                "elapsed_s": round(elapsed, 1)}
