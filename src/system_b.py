@@ -11,10 +11,17 @@ ensemble (mean of the seeds' probabilities) is used only for the ROC, confusion
 matrix and recall plots and for predictions.csv. Finished runs are kept in a
 progress file in cache/system_b/, so a restart skips them.
 
+--test scores the official test split once: the chosen setting per task and label set is
+trained on all training participants with seeds 42 to 46 (fresh pretrained weights per seed,
+model after the last epoch) and applied to the test participants. Test probabilities per seed
+are kept in cache/system_b/progress_test_<text>[_nooth].json; results go to
+results/A4_test_system_b_<text>[_nooth].csv, which must not exist yet.
+
 Usage (from the repo root):
     python src/system_b.py --time-one
     python src/system_b.py
     python src/system_b.py --final --text whisper
+    python src/system_b.py --test --text whisper
 """
 
 from __future__ import annotations
@@ -54,24 +61,36 @@ from evaluation import (
     RUNS_DIR,
     SEED_ENSEMBLE,
     TASKS,
+    TEST_TAG,
     Evaluation,
     RunLog,
+    assert_test_inputs,
     compute_metrics,
+    concat_test_probabilities,
     evaluate,
+    evaluate_test_seeds,
     exclude_other_speaker,
+    exclude_other_speaker_split,
+    load_test,
     load_training,
     log_exclusion,
+    log_split_exclusion,
     macro_f1,
     mean_over_seeds,
     prediction_frame,
+    refuse_existing,
     report_plots,
     report_seeds,
     save_figure,
     start_wandb,
     style_masks,
     task_frame,
+    seed_test_probabilities,
+    test_probs_path,
+    test_results_path,
     to_json_records,
     transcript_styles,
+    write_test_outputs,
 )
 
 if TYPE_CHECKING:
@@ -160,6 +179,18 @@ def load_data(condition: str) -> pd.DataFrame:
     data["text"] = (data["participant_id"] + "__" + data["task"]).map(texts)
     data["style"] = transcript_styles(data)
     return data
+
+
+def load_test_data(condition: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Training and test transcripts with the condition's model text; asserts the split and the texts."""
+    ingest, train = load_training()
+    test = load_test(ingest, train)
+    texts = transcripts.condition_texts(ingest, condition)
+    for data in (train, test):
+        data["text"] = (data["participant_id"] + "__" + data["task"]).map(texts)
+        data["style"] = transcript_styles(data)
+    assert_test_inputs(test, ["text"], f"System B text ({condition})")
+    return train, test
 
 
 def tokenize_task(tokenizer: PreTrainedTokenizerBase, frame: pd.DataFrame) -> TaskWindows:
@@ -294,6 +325,63 @@ def train_fold(
     return FoldResult(proba, history, len(train_ids), epoch_seconds, peak_mb)
 
 
+def train_full(
+    train_tw: TaskWindows,
+    test_tw: TaskWindows,
+    labels: np.ndarray,
+    classes: np.ndarray,
+    setting: Setting,
+    seed: int,
+    collator: DataCollatorWithPadding,
+) -> dict:
+    """Fine-tunes fresh pretrained weights on all training windows; scores the test transcripts once.
+
+    Same training as train_fold, but nothing is scored during training and the test split is
+    scored only after the last epoch. labels index classes per training transcript; class weights
+    come from the training transcripts.
+    """
+    seed_everything(seed)
+    torch.cuda.reset_peak_memory_stats()
+    train_data = [{**window, "labels": int(labels[owner])}
+                  for window, owner in zip(train_tw.windows, train_tw.owner, strict=True)]
+    counts = np.bincount(labels, minlength=len(classes))
+    assert (counts > 0).all(), "class missing from the training transcripts"
+    weights = torch.tensor(len(labels) / (len(classes) * counts), dtype=torch.float32, device=DEVICE)
+
+    model = AutoModelForSequenceClassification.from_pretrained(
+        MODEL_NAME, num_labels=len(classes), dtype=torch.float32
+    ).to(DEVICE)
+    loader = DataLoader(train_data, batch_size=setting.batch_size, shuffle=True, collate_fn=collator,
+                        generator=torch.Generator().manual_seed(seed))
+    optimizer = torch.optim.AdamW(model.parameters(), lr=setting.lr, weight_decay=WEIGHT_DECAY)
+    scheduler = linear_warmup(optimizer, setting.epochs * len(loader))
+    scaler = torch.amp.GradScaler("cuda")
+    loss_fn = torch.nn.CrossEntropyLoss(weight=weights)
+
+    history = []
+    for epoch in range(1, setting.epochs + 1):
+        model.train()
+        losses = []
+        for batch in loader:
+            batch = {k: v.to(DEVICE) for k, v in batch.items()}
+            targets = batch.pop("labels")
+            with torch.autocast("cuda", dtype=torch.float16):
+                loss = loss_fn(model(**batch).logits.float(), targets)
+            optimizer.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
+            scheduler.step()
+            losses.append(loss.item())
+        history.append({"epoch": epoch, "train_loss": float(np.mean(losses))})
+    proba = mean_by_owner(predict_windows(model, test_tw.windows, collator), test_tw.owner, len(test_tw.frame))
+
+    del model, optimizer, scheduler, scaler, loss_fn, weights
+    free_gpu()
+    return {"participant_ids": test_tw.frame["participant_id"].tolist(),
+            "n_train_transcripts": len(train_tw.frame), "proba": proba.tolist(), "history": history}
+
+
 def run_item(
     tw: TaskWindows,
     label_col: str,
@@ -412,6 +500,178 @@ def final_runs(
                 histories += [{"label_set": label_set, "task": task, "seed": seed, **h} for h in history]
             runs[f"{label_set}/{task}"] = (setting, np.array(seed_probas))
     return runs, histories
+
+
+def test_runs(
+    train_windows: dict[str, TaskWindows],
+    test_windows: dict[str, TaskWindows],
+    chosen: dict[str, Setting],
+    progress: Progress,
+    collator: DataCollatorWithPadding,
+    log: RunLog,
+) -> tuple[dict[str, tuple[Setting, np.ndarray]], list[dict]]:
+    """Test probabilities of the chosen setting per label set and task, seeds 42 to 46, resumable."""
+    runs, histories = {}, []
+    for label_set, label_col in LABEL_SETS.items():
+        for task in TASKS:
+            train_tw, test_tw = train_windows[task], test_windows[task]
+            classes = np.sort(train_tw.frame[label_col].unique())
+            labels = np.searchsorted(classes, train_tw.frame[label_col].to_numpy())
+            setting = chosen[f"{label_set}/{task}"]
+            seed_probas = []
+            for seed in FINAL_SEEDS:
+                key = f"{label_set}/{task}/{setting_text(setting)}/seed={seed}"
+                resumed = key in progress
+                if not resumed:
+                    progress.add(key, train_full(train_tw, test_tw, labels, classes, setting, seed, collator))
+                assert progress.items[key]["n_train_transcripts"] == len(train_tw.frame), \
+                    f"{key}: training transcripts differ from {progress.path.name}"
+                proba, history = progress.get(key, test_tw.frame)
+                assert proba.shape == (len(test_tw.frame), len(classes)) and np.isfinite(proba).all(), \
+                    f"{key}: incomplete test probabilities"
+                f1 = macro_f1(test_tw.frame[label_col].to_numpy(), proba, classes)
+                log(f"{label_set} {task} {setting_text(setting)}, seed {seed}: test macro F1 {f1:.3f}"
+                    + (" (from progress file)" if resumed else ""))
+                seed_probas.append(proba)
+                histories += [{"label_set": label_set, "task": task, "seed": seed, **h} for h in history]
+            runs[f"{label_set}/{task}"] = (setting, np.array(seed_probas))
+    return runs, histories
+
+
+def summarise_test(
+    test_windows: dict[str, TaskWindows], runs: dict[str, tuple[Setting, np.ndarray]], log: RunLog
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, list[Evaluation]]:
+    """Test scores per task and for "all", computed per seed and averaged over the seeds.
+
+    Returns the averaged metric rows, macro F1 and AUC per seed, the per-participant test
+    probabilities (per seed and seed ensemble) and the seed ensemble's evaluations (plots only).
+    """
+    seed_rows, probabilities, evaluations = [], [], []
+    for label_set, label_col in LABEL_SETS.items():
+        frames = [test_windows[task].frame for task in TASKS]
+        classes = np.sort(frames[0][label_col].unique())
+        for other in frames[1:]:
+            assert other["participant_id"].equals(frames[0]["participant_id"]), "task frames not aligned"
+        entries = [(task, *runs[f"{label_set}/{task}"]) for task in TASKS]
+        entries.append(("all", None, np.mean([p for *_, p in entries], axis=0)))
+        for task, setting, seed_probas in entries:
+            y = frames[0][label_col].to_numpy()
+            rows, evals, f1s = evaluate_test_seeds(label_set, task, setting_columns(setting), frames[0], y,
+                                                   seed_probas, FINAL_SEEDS, classes)
+            seed_rows += rows
+            evaluations += evals
+            probabilities += seed_test_probabilities(label_set, task, frames[0], y, seed_probas, FINAL_SEEDS,
+                                                     classes)
+            log(f"{label_set} {task}: {setting_text(setting) if setting else 'mean of the three tasks'}, "
+                f"test macro F1 {np.mean(f1s):.3f}, sd {np.std(f1s, ddof=1):.3f} over {len(f1s)} seeds")
+    per_seed = pd.DataFrame(seed_rows)
+    averaged = mean_over_seeds(per_seed, [*setting_columns(None), "n_participants"])
+    return (averaged, per_seed[[*METRIC_KEYS, "seed", "macro_f1", "auc"]],
+            concat_test_probabilities(probabilities), evaluations)
+
+
+def main_test(args: argparse.Namespace, name: str) -> None:
+    """--test: one scoring of the official test split; refuses to overwrite its results file."""
+    results_path = test_results_path("system_b", name)
+    probs_path = test_probs_path("system_b", name)
+    refuse_existing([results_path, probs_path])
+    start = time.perf_counter()
+    chosen = read_chosen()
+    train, test = load_test_data(args.text)
+    exclusion = None
+    if args.exclude_other_speaker:
+        train, test, exclusion = exclude_other_speaker_split(train, test)
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+    collator = DataCollatorWithPadding(tokenizer)
+    train_windows = {task: tokenize_task(tokenizer, task_frame(train, task)) for task in TASKS}
+    test_windows = {task: tokenize_task(tokenizer, task_frame(test, task)) for task in TASKS}
+
+    progress = Progress(PROGRESS_DIR / f"progress_test_{name}.json")
+    run_dir = RUNS_DIR / f"SpeechCI_SystemB_test_{name}_{datetime.now():%Y%m%d_%H%M%S}"
+    run_dir.mkdir(parents=True)
+    wandb_run = None if args.no_wandb else start_wandb(run_dir.name, {
+        "split": "test", "text": args.text, "model": MODEL_NAME, "seeds": FINAL_SEEDS,
+    }, tags=[TEST_TAG])
+    log = RunLog()
+    log(f"Run folder: {run_dir.relative_to(ROOT).as_posix()}")
+    log(f"Training: {train['participant_id'].nunique()} participants, {len(train)} transcripts, "
+        f"{sum(len(tw.windows) for tw in train_windows.values())} windows; "
+        f"test: {test['participant_id'].nunique()} participants, {len(test)} transcripts, "
+        f"{sum(len(tw.windows) for tw in test_windows.values())} windows; text {args.text}")
+    log(f"Progress file: {progress.path.relative_to(ROOT).as_posix()}, {len(progress.items)} finished runs")
+    if exclusion:
+        log_split_exclusion(exclusion, log)
+
+    runs, histories = test_runs(train_windows, test_windows, chosen, progress, collator, log)
+    log("")
+    results, seed_scores, probabilities, evaluations = summarise_test(test_windows, runs, log)
+    results = results.round(dict.fromkeys(results.columns.drop(["lr", "epochs", "batch_size"]), 3))
+    results_table = results.astype({"epochs": "Int64", "batch_size": "Int64"})
+    history = pd.DataFrame(histories).round(4)
+    chosen_settings = {key: asdict(setting) for key, (setting, _) in runs.items()}
+    elapsed = time.perf_counter() - start
+
+    write_test_outputs([(results_table, results_path), (probabilities, probs_path)])
+    log(f"Saved {results_path.relative_to(ROOT).as_posix()} and {probs_path.relative_to(ROOT).as_posix()}")
+    inputs = [INGEST_PATH, FOLDS_PATH, GRID_PATH]
+    if args.text in transcripts.ASR_DIRS:
+        inputs.append(transcripts.ASR_DIRS[args.text])
+    config = {
+        "system": "B",
+        "split": "test",
+        "inputs": [p.relative_to(ROOT).as_posix() for p in inputs],
+        "progress_file": progress.path.relative_to(ROOT).as_posix(),
+        "test_probabilities": probs_path.relative_to(ROOT).as_posix(),
+        "tasks": TASKS,
+        "label_sets": LABEL_SETS,
+        "text": args.text,
+        "model": f"AutoModelForSequenceClassification({MODEL_NAME}), fresh pretrained weights per seed",
+        "use_hub_kernels": os.environ["USE_HUB_KERNELS"],
+        "windows": {"max_length": MAX_LENGTH, "stride": STRIDE,
+                    "transcript_proba": "mean of the window probabilities"},
+        "training": {
+            "data": "all training participants of the task",
+            "loss": "cross-entropy, class weights n_transcripts / (n_classes * class_count) "
+                    "over the training transcripts",
+            "optimizer": "AdamW",
+            "weight_decay": WEIGHT_DECAY,
+            "schedule": f"linear, {WARMUP_FRACTION:.0%} warm-up",
+            "precision": "fp16 autocast with GradScaler",
+            "padding": "dynamic per batch",
+            "eval_batch_size": EVAL_BATCH_SIZE,
+            "model_used": "after the last epoch; the test split is scored once, after training",
+        },
+        "selection": f"settings chosen on manual transcripts in {GRID_PATH.name} (out-of-fold macro F1, "
+                     f"seed {TUNING_SEED}); nothing chosen on the test split",
+        "seeds": FINAL_SEEDS,
+        "metrics": "computed per seed and averaged over the seeds; *_seed_std is the standard deviation "
+                   "over the seeds",
+        "seed_ensemble": "mean of the seeds' test probabilities; used only for the ROC, confusion matrix "
+                         "and recall plots",
+        "all_tasks": "mean of the three tasks' test probabilities per participant",
+        "n_participants": {"train": int(train["participant_id"].nunique()),
+                           "test": int(test["participant_id"].nunique())},
+        "chosen": chosen_settings,
+    }
+    if exclusion:
+        config["exclude_other_speaker"] = exclusion
+    (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    metrics = {"results": to_json_records(results), "seed_scores": to_json_records(seed_scores.round(4)),
+               "train_loss_history": to_json_records(history), "elapsed_s": round(elapsed, 1)}
+    (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+
+    log("")
+    log(results_table.to_string(index=False))
+    log(f"\nTotal elapsed: {elapsed:.1f} s")
+    (run_dir / "log.txt").write_text("\n".join(log.lines) + "\n", encoding="utf-8")
+
+    plot_dir = run_dir / "plots"
+    report_plots(evaluations, None, plot_dir, wandb_run, SEED_ENSEMBLE)
+    report_seeds(seed_scores, plot_dir, wandb_run)
+    if wandb_run:
+        wandb_run.config.update({"chosen": chosen_settings})
+        wandb_run.log({"results": wandb.Table(dataframe=results)})
+        wandb_run.finish()
 
 
 def summarise(
@@ -555,17 +815,30 @@ def main() -> None:
     parser.add_argument("--final", action="store_true",
                         help="run the chosen setting per task and label set with seeds 42 to 46")
     parser.add_argument("--exclude-other-speaker", action="store_true",
-                        help="drop participants with another speaker in any manual transcript; --final only")
+                        help="drop participants with another speaker in any manual transcript; "
+                             "--final or --test only")
+    parser.add_argument("--test", action="store_true",
+                        help="score the official test split once (chosen settings, seeds 42 to 46, trained "
+                             "on all training participants); writes results/A4_test_system_b_<text>"
+                             "[_nooth].csv and stops if it exists")
     parser.add_argument("--no-wandb", action="store_true", help="disable Weights & Biases logging")
     args = parser.parse_args()
     if args.time_one and args.final:
         parser.error("--time-one and --final cannot be combined")
-    if args.exclude_other_speaker and not args.final:
-        parser.error("--exclude-other-speaker runs only with --final")
-    if not (args.time_one or args.final) and args.text != "manual":
+    if args.test and (args.time_one or args.final):
+        parser.error("--test cannot be combined with --time-one or --final")
+    if args.exclude_other_speaker and not (args.final or args.test):
+        parser.error("--exclude-other-speaker runs only with --final or --test")
+    if not (args.time_one or args.final or args.test) and args.text != "manual":
         parser.error("tuning runs only with --text manual; use --final for the ASR conditions")
+    if args.test:
+        name = f"{args.text}_nooth" if args.exclude_other_speaker else args.text
+        refuse_existing([test_results_path("system_b", name), test_probs_path("system_b", name)])
     assert torch.cuda.is_available(), "System B needs a CUDA GPU"
     hf_logging.set_verbosity_error()
+    if args.test:
+        main_test(args, name)
+        return
 
     start = time.perf_counter()
     chosen = read_chosen() if args.final else None

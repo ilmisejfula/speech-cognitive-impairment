@@ -1,7 +1,8 @@
 """Back up derived outputs to a private Azure Blob Storage container.
 
-Uploads cache/asr/, runs/, results/, cache/features_manual.csv and cache/folds.csv
-with their repo-relative paths as blob names. Blobs that already exist with the
+Uploads cache/asr/, runs/, results/, cache/features_manual.csv, cache/folds.csv,
+cache/test_probs/*.csv and cache/system_b/progress_test_*.json with their repo-relative
+paths as blob names. Blobs that already exist with the
 same size are skipped. Raw data and audio are never uploaded.
 
 Usage (from the repo root):
@@ -20,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONTAINER = "speech-cognitive-impairment"
 FOLDERS = [ROOT / "cache" / "asr", ROOT / "runs", ROOT / "results"]
 FILES = [ROOT / "cache" / "features_manual.csv", ROOT / "cache" / "folds.csv"]
+PATTERNS = [(ROOT / "cache" / "test_probs", "*.csv"), (ROOT / "cache" / "system_b", "progress_test_*.json")]
 FORBIDDEN_DIR = ROOT / "data" / "raw"
 FORBIDDEN_SUFFIX = ".wav"
 
@@ -28,6 +30,7 @@ def collect_files() -> list[Path]:
     """Every file to back up; asserts none is raw data or audio."""
     files = [p for folder in FOLDERS if folder.is_dir() for p in sorted(folder.rglob("*")) if p.is_file()]
     files += [p for p in FILES if p.is_file()]
+    files += [p for folder, pattern in PATTERNS for p in sorted(folder.glob(pattern)) if p.is_file()]
     for path in files:
         assert not path.resolve().is_relative_to(FORBIDDEN_DIR.resolve()), "file under data/raw/ selected"
         assert path.suffix.lower() != FORBIDDEN_SUFFIX, "audio file selected"

@@ -4,10 +4,15 @@ Cross-validation on the training split only, using the participant-level folds.
 For each label set and task a 16-setting grid is scored by out-of-fold macro F1;
 "all" averages the three tasks' out-of-fold probabilities per participant.
 
+--test scores the official test split once: each setting is chosen exactly as in
+cross-validation, refitted on all training participants and applied to the test participants;
+results go to results/A4_test_system_a_<text>[_nooth].csv, which must not exist yet.
+
 Usage (from the repo root):
     python src/system_a.py --time-one
     python src/system_a.py
     python src/system_a.py --text whisper
+    python src/system_a.py --test --text whisper
 """
 
 from __future__ import annotations
@@ -41,22 +46,34 @@ from evaluation import (
     ROOT,
     RUNS_DIR,
     TASKS,
+    TEST_TAG,
     Evaluation,
     RunLog,
+    assert_test_inputs,
+    concat_test_probabilities,
     evaluate,
+    evaluate_test,
     exclude_other_speaker,
+    exclude_other_speaker_split,
     load_recording_csv,
+    load_test,
     load_training,
     log_exclusion,
+    log_split_exclusion,
     macro_f1,
     prediction_frame,
+    refuse_existing,
     report_plots,
     save_figure,
     start_wandb,
     style_masks,
     task_frame,
+    test_probabilities,
+    test_probs_path,
+    test_results_path,
     to_json_records,
     transcript_styles,
+    write_test_outputs,
 )
 
 TEXT_MODES = {
@@ -68,6 +85,7 @@ TEXT_MODES = {
                    "grid": f"A3_system_a_grid_{condition}.csv", "run": f"all_{condition}"}
        for condition in transcripts.ASR_DIRS},
 }
+TEST_TEXT_NAMES = {"clean": "manual", "raw": "rawmanual", **{c: c for c in transcripts.ASR_DIRS}}
 FORBIDDEN = {"label_binary", "label_3class", "diagnosis", "age", "gender", "mmse", "split"}
 
 
@@ -102,6 +120,23 @@ def load_data(text_mode: str, with_pauses: bool) -> tuple[pd.DataFrame, list[str
     Style always comes from the manual transcript's format and is used for evaluation only.
     """
     ingest, data = load_training()
+    return add_inputs(data, ingest, text_mode, with_pauses)
+
+
+def load_test_data(text_mode: str, with_pauses: bool) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Training and test transcripts with the same inputs; asserts the split and the test inputs."""
+    ingest, train = load_training()
+    test = load_test(ingest, train)
+    train, speech_cols = add_inputs(train, ingest, text_mode, with_pauses)
+    test, _ = add_inputs(test, ingest, text_mode, with_pauses)
+    assert_test_inputs(test, ["text", *speech_cols], f"System A inputs ({text_mode})")
+    return train, test, speech_cols
+
+
+def add_inputs(
+    data: pd.DataFrame, ingest: pd.DataFrame, text_mode: str, with_pauses: bool
+) -> tuple[pd.DataFrame, list[str]]:
+    """TF-IDF text, speech_* (and pause) features and style for the given rows of cache/ingest.csv."""
     features = load_recording_csv(features_path(text_mode), ingest, "features.py")
     speech_cols = [c for c in features.columns if c.startswith("speech_")]
     features = features[["participant_id", "task", *speech_cols]]
@@ -239,6 +274,140 @@ def full_run(
             pd.concat(predictions, ignore_index=True), chosen, evaluations)
 
 
+def fit_predict(
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    label_col: str,
+    classes: np.ndarray,
+    setting: Setting,
+    speech_cols: list[str],
+) -> np.ndarray:
+    """Fits one setting on all training rows and returns the test rows' class probabilities."""
+    X_train, X_test = train[["text", *speech_cols]], test[["text", *speech_cols]]
+    check_features(X_train)
+    check_features(X_test)
+    model = make_model(setting, speech_cols).fit(X_train, train[label_col].to_numpy())
+    proba = np.zeros((len(test), len(classes)))
+    proba[:, np.searchsorted(classes, model.classes_)] = model.predict_proba(X_test)
+    return proba
+
+
+def test_run(
+    train: pd.DataFrame, test: pd.DataFrame, speech_cols: list[str], log: RunLog
+) -> tuple[pd.DataFrame, pd.DataFrame, list[Evaluation], dict[str, dict]]:
+    """Settings chosen by full_run on the training split, refitted on it and scored on the test split.
+
+    Returns the metric rows, the per-participant test probabilities, the evaluations and the settings.
+    """
+    log("Choosing the settings by cross-validation on the training split:")
+    *_, chosen, _ = full_run(train, speech_cols, log)
+    log("\nTest split:")
+    results, probabilities, evaluations = [], [], []
+    for label_set, label_col in LABEL_SETS.items():
+        classes = np.sort(train[label_col].unique())
+        task_probas = []
+        for task in TASKS:
+            frame = task_frame(test, task)
+            setting = Setting(**chosen[f"{label_set}/{task}"])
+            y = frame[label_col].to_numpy()
+            proba = fit_predict(task_frame(train, task), frame, label_col, classes, setting, speech_cols)
+            log(f"{label_set} {task}: C={setting.C}, ngram_range={setting.ngram_range}, "
+                f"min_df={setting.min_df}, test macro F1 {macro_f1(y, proba, classes):.3f}")
+            rows, evals = evaluate_test(label_set, task, setting_columns(setting), frame, y, proba, classes)
+            results += rows
+            evaluations += evals
+            probabilities.append(test_probabilities(label_set, task, frame, y, proba, classes))
+            task_probas.append((frame, proba))
+
+        frame = task_probas[0][0]
+        for other, _ in task_probas[1:]:
+            assert other["participant_id"].equals(frame["participant_id"]), "task frames not aligned"
+        proba = np.mean([p for _, p in task_probas], axis=0)
+        y = frame[label_col].to_numpy()
+        log(f"{label_set} all: test macro F1 {macro_f1(y, proba, classes):.3f}")
+        rows, evals = evaluate_test(label_set, "all", setting_columns(None), frame, y, proba, classes)
+        results += rows
+        evaluations += evals
+        probabilities.append(test_probabilities(label_set, "all", frame, y, proba, classes))
+    return pd.DataFrame(results), concat_test_probabilities(probabilities), evaluations, chosen
+
+
+def main_test(args: argparse.Namespace, name: str) -> None:
+    """--test: one scoring of the official test split; refuses to overwrite its results file."""
+    results_path = test_results_path("system_a", name)
+    probs_path = test_probs_path("system_a", name)
+    refuse_existing([results_path, probs_path])
+    start = time.perf_counter()
+    train, test, speech_cols = load_test_data(args.text, args.with_pauses)
+    exclusion = None
+    if args.exclude_other_speaker:
+        train, test, exclusion = exclude_other_speaker_split(train, test)
+
+    run_dir = RUNS_DIR / f"SpeechCI_SystemA_test_{name}_{datetime.now():%Y%m%d_%H%M%S}"
+    run_dir.mkdir(parents=True)
+    wandb_run = None if args.no_wandb else start_wandb(
+        run_dir.name, {"split": "test", "grid": [asdict(s) for s in GRID], "text": args.text}, tags=[TEST_TAG]
+    )
+    log = RunLog()
+    log(f"Run folder: {run_dir.relative_to(ROOT).as_posix()}")
+    log(f"Training: {train['participant_id'].nunique()} participants, {len(train)} transcripts; "
+        f"test: {test['participant_id'].nunique()} participants, {len(test)} transcripts; "
+        f"{len(speech_cols)} speech_* features, {len(GRID)} settings")
+    if exclusion:
+        log_split_exclusion(exclusion, log)
+
+    results, probabilities, evaluations, chosen = test_run(train, test, speech_cols, log)
+    results = results.round(3)
+    elapsed = time.perf_counter() - start
+
+    write_test_outputs([(results, results_path), (probabilities, probs_path)])
+    log(f"Saved {results_path.relative_to(ROOT).as_posix()} and {probs_path.relative_to(ROOT).as_posix()}")
+    inputs = [INGEST_PATH, FOLDS_PATH, features_path(args.text)]
+    if args.text in transcripts.ASR_DIRS:
+        inputs.append(transcripts.ASR_DIRS[args.text])
+    if args.with_pauses:
+        inputs.append(pauses.OUT_PATH)
+    config = {
+        "system": "A",
+        "split": "test",
+        "inputs": [p.relative_to(ROOT).as_posix() for p in inputs],
+        "tasks": TASKS,
+        "label_sets": LABEL_SETS,
+        "text": args.text,
+        "speech_features": speech_cols,
+        "model": "ColumnTransformer(TfidfVectorizer, StandardScaler) + "
+                 "LogisticRegression(class_weight='balanced', max_iter=5000)",
+        "grid": [asdict(s) for s in GRID],
+        "selection": f"highest out-of-fold macro F1 per label set and task over {N_FOLDS} folds of the "
+                     "training split, as in cross-validation",
+        "test": "chosen setting refitted on all training participants (TF-IDF, scaler and model fitted on "
+                "training data only) and applied once to the test participants",
+        "all_tasks": "mean of the three tasks' test probabilities per participant",
+        "n_participants": {"train": int(train["participant_id"].nunique()),
+                           "test": int(test["participant_id"].nunique())},
+        "chosen": chosen,
+        "test_probabilities": probs_path.relative_to(ROOT).as_posix(),
+    }
+    if exclusion:
+        config["exclude_other_speaker"] = exclusion
+    if args.with_pauses:
+        config["pauses"] = {"pause_min_s": pauses.PAUSE_MIN_S, "long_pause_min_s": pauses.LONG_PAUSE_MIN_S}
+    (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    metrics = {"results": to_json_records(results), "elapsed_s": round(elapsed, 1)}
+    (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+
+    log("")
+    log(results.to_string(index=False))
+    log(f"\nTotal elapsed: {elapsed:.1f} s")
+    (run_dir / "log.txt").write_text("\n".join(log.lines) + "\n", encoding="utf-8")
+
+    report_plots(evaluations, None, run_dir / "plots", wandb_run)
+    if wandb_run:
+        wandb_run.config.update({"chosen": chosen})
+        wandb_run.log({"results": wandb.Table(dataframe=results)})
+        wandb_run.finish()
+
+
 def grid_png(grid: pd.DataFrame, title: str, path: Path) -> None:
     fig = Figure(figsize=(6, 4))
     ax = fig.subplots()
@@ -282,7 +451,13 @@ def main() -> None:
     parser.add_argument("--with-pauses", action="store_true",
                         help="add the Whisper pause features from cache/pauses.csv")
     parser.add_argument("--no-wandb", action="store_true", help="disable Weights & Biases logging")
+    parser.add_argument("--test", action="store_true",
+                        help="score the official test split once (settings chosen by cross-validation, "
+                             "refitted on all training participants); writes "
+                             "results/A4_test_system_a_<text>[_nooth].csv and stops if it exists")
     args = parser.parse_args()
+    if args.test and args.time_one:
+        parser.error("--test and --time-one cannot be combined")
     outputs = TEXT_MODES[args.text]
     suffixes = [s for s, on in [("nooth", args.exclude_other_speaker), ("pauses", args.with_pauses)] if on]
     if suffixes:
@@ -291,6 +466,9 @@ def main() -> None:
         name = "_".join([outputs["condition"], *suffixes])
         outputs = {**outputs, "cv": f"A3_system_a_cv_{name}.csv", "grid": f"A3_system_a_grid_{name}.csv",
                    "run": f"all_{name}"}
+    if args.test:
+        main_test(args, "_".join([TEST_TEXT_NAMES[args.text], *suffixes]))
+        return
     cv_path = RESULTS_DIR / outputs["cv"]
     grid_path = RESULTS_DIR / outputs["grid"]
 
