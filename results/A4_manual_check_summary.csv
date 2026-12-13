@@ -1,0 +1,8 @@
+group_type,group,n_recordings,whisper_wer_median,n_manual_with_fillers,fillers_kept_n,fillers_kept_share,content_words_wrong_total,content_words_wrong_mean,content_words_wrong_any_share
+all,all,50,0.1772,31,7,0.2258,314,6.28,0.96
+task,SFT,17,0.2143,12,1,0.0833,71,4.1765,0.9412
+task,PFT,17,0.25,7,2,0.2857,84,4.9412,1.0
+task,CTD,16,0.1283,12,4,0.3333,159,9.9375,0.9375
+diagnosis,HC,16,0.1571,8,3,0.375,97,6.0625,0.9375
+diagnosis,MCI,17,0.2241,12,2,0.1667,109,6.4118,1.0
+diagnosis,Dementia,17,0.1525,11,2,0.1818,108,6.3529,0.9412
