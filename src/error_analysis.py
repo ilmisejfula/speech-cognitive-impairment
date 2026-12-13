@@ -14,8 +14,18 @@ cache/error_analysis/; results/A4_error_summary.csv holds aggregates only.
 Part 2, training split only: System B, binary, SFT, seed ensemble of the out-of-fold probabilities,
 manual against Whisper and against CrisperWhisper text; aggregate counts to results/A4_sft_b_compare.csv.
 
+--table (template section 7) reads only the saved case table and the training features: each
+misclassified case gets categories by the fixed rules in CATEGORY_RULES, compared with medians per
+class (HC, impaired) over the training split only. A task is used for a measure only when those
+medians separate the classes in the expected direction by at least 5% of the healthy median.
+Writes cache/error_analysis/A4_error_table.csv (per case, no participant ID, git-ignored),
+results/A4_error_categories.csv (counts per category and error direction) and
+results/A4_error_reference_medians.csv (training medians and usable pairs). No retraining and no
+scoring.
+
 Usage (from the repo root):
     python src/error_analysis.py
+    python src/error_analysis.py --table
 """
 
 from __future__ import annotations
@@ -78,6 +88,36 @@ FEATURES = {  # output name: (source column, tasks)
     "pause_ratio": ("pause_ratio", TASKS),
 }
 ERROR_TAG = "error_analysis"
+TABLE_PATH = OUT_DIR / "A4_error_table.csv"
+CATEGORIES_PATH = RESULTS_DIR / "A4_error_categories.csv"
+MEDIANS_PATH = RESULTS_DIR / "A4_error_reference_medians.csv"
+MIN_SEPARATION = 0.05  # share of the healthy median by which the impaired median must differ
+EXPECTED = {"words": "lower", "pause_mean_s": "higher", "pause_ratio": "higher"}  # impaired against healthy
+IMPAIRED = CLASS_NAMES[LABEL_SET][1]
+MIN_TASKS = 2
+CATEGORY_RULES = {  # category: rule, as applied in error_categories
+    "slow or hesitant healthy speaker": "HC predicted impaired; mean pause length or pause ratio above the "
+                                        "training impaired median in at least 2 usable task-measure pairs",
+    "fluent impaired speaker": "impaired predicted HC; SFT animals and CTD word count at or above the training "
+                               "HC median",
+    "short responses": "word count below the training impaired median in at least 2 usable tasks (all usable "
+                       "tasks if fewer than 2)",
+    "plain-style healthy participant": "HC with unlabelled transcripts",
+    "other speaker present": "another speaker in a manual transcript",
+    "text and audio disagree": "System B alone and the audio model alone predict different classes",
+    "low confidence": "referred at the 0.2 threshold",
+    "no clear cause": "none of the above",
+}
+PHRASES = {
+    "slow or hesitant healthy speaker": "long or frequent pauses made a healthy speaker look impaired",
+    "fluent impaired speaker": "fluent output in SFT and CTD made an impaired speaker look healthy",
+    "short responses": "short responses in several tasks",
+    "plain-style healthy participant": "the participant is healthy with plain (unlabelled) transcripts",
+    "other speaker present": "another speaker is present in the recordings",
+    "text and audio disagree": "the text and audio models disagree",
+    "low confidence": "the fused model was unsure (referred at the 0.2 threshold)",
+    "no clear cause": "no rule explains this error",
+}
 
 
 def participant_info(ingest: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
@@ -268,10 +308,155 @@ def sft_compare(train_rows: pd.DataFrame, ingest: pd.DataFrame, info: pd.DataFra
     return pd.DataFrame(rows, dtype=object)
 
 
+def training_medians() -> pd.DataFrame:
+    """Median per class (HC, impaired) and task of words, pause length, pause ratio and SFT animals.
+
+    Training split only; index (class, task), columns words, pause_mean_s, pause_ratio, animals.
+    """
+    ingest, train = load_training()
+    features = load_recording_csv(FEATURES_PATH, ingest, "features.py")
+    pause_table = load_recording_csv(pauses.OUT_PATH, ingest, "pauses.py")
+    data = (train[["participant_id", "task", "label_binary"]]
+            .merge(features, on=pauses.KEY_COLUMNS, how="left", validate="1:1")
+            .merge(pause_table, on=pauses.KEY_COLUMNS, how="left", validate="1:1"))
+    assert len(data) == len(train) and data[["speech_pat_words", "pause_mean_s"]].notna().all().all(), \
+        "training features or pauses missing"
+    data["class"] = data["label_binary"].map(dict(enumerate(CLASS_NAMES[LABEL_SET])))
+    columns = {"speech_pat_words": "words", "pause_mean_s": "pause_mean_s", "pause_ratio": "pause_ratio",
+               "speech_sft_items": "animals"}
+    return data.groupby(["class", "task"])[list(columns)].median().rename(columns=columns)
+
+
+def reference_table(medians: pd.DataFrame) -> pd.DataFrame:
+    """Per measure and task: training medians per class and whether the pair is usable in a rule.
+
+    A pair is usable when the impaired median differs from the healthy one in the expected direction
+    (EXPECTED) by at least MIN_SEPARATION of the healthy median. SFT animals is used only by the fluent
+    impaired speaker rule, against the healthy median, and is not tested for usability.
+    """
+    rows = []
+    for measure in [*EXPECTED, "animals"]:
+        for task in (TASKS if measure in EXPECTED else ["SFT"]):
+            hc, imp = medians.loc[("HC", task), measure], medians.loc[(IMPAIRED, task), measure]
+            row = {"measure": measure, "task": task, "median_HC": hc, f"median_{IMPAIRED}": imp,
+                   "expected_impaired": EXPECTED.get(measure, ""), "separation_share": None, "usable": None}
+            if measure in EXPECTED:
+                gap = (hc - imp) if EXPECTED[measure] == "lower" else (imp - hc)
+                row["separation_share"] = gap / hc if hc else np.nan
+                row["usable"] = bool(hc and gap >= MIN_SEPARATION * hc)
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def usable_pairs(reference: pd.DataFrame) -> set[tuple[str, str]]:
+    return {(r.measure, r.task) for r in reference.itertuples() if r.usable is True}
+
+
+def error_categories(case: pd.Series, medians: pd.DataFrame,
+                     usable: set[tuple[str, str]]) -> tuple[list[str], list[str]]:
+    """Categories by the fixed rules, and short summaries of the values that triggered them."""
+    impaired = medians.xs(IMPAIRED, level="class")
+    healthy = medians.xs("HC", level="class")
+    true_hc, pred_hc = case["true_class"] == "HC", case["predicted_class"] == "HC"
+    categories, evidence = [], []
+
+    pause_pairs = [(m, t) for t in TASKS for m in ("pause_mean_s", "pause_ratio") if (m, t) in usable]
+    slow = [(m, t) for m, t in pause_pairs if case[f"{t}_{m}"] > impaired.loc[t, m]]
+    if true_hc and not pred_hc and len(slow) >= MIN_TASKS:
+        categories.append("slow or hesitant healthy speaker")
+        names = {"pause_mean_s": "mean pause {:.2f} s", "pause_ratio": "pause ratio {:.2f}"}
+        evidence.append("pauses above the impaired median: " + ", ".join(
+            f"{t} {names[m].format(case[f'{t}_{m}'])}" for m, t in slow))
+    if (not true_hc and pred_hc and case["SFT_animals"] >= healthy.loc["SFT", "animals"]
+            and case["CTD_words"] >= healthy.loc["CTD", "words"]):
+        categories.append("fluent impaired speaker")
+        evidence.append(f"{case['SFT_animals']:.0f} SFT animals and {case['CTD_words']:.0f} CTD words, at or "
+                        "above the HC median")
+    word_tasks = [t for t in TASKS if ("words", t) in usable]
+    short = [t for t in word_tasks if case[f"{t}_words"] < impaired.loc[t, "words"]]
+    if word_tasks and len(short) >= min(MIN_TASKS, len(word_tasks)):
+        categories.append("short responses")
+        evidence.append("word count below the impaired median in " + ", ".join(
+            f"{t} ({case[f'{t}_words']:.0f})" for t in short))
+    if case["diagnosis"] == "HC" and case["style"] == "unlabelled":
+        categories.append("plain-style healthy participant")
+    if bool(case["helper"]):
+        categories.append("other speaker present")
+    if bool(case["wrong_system_b_manual"]) != bool(case["wrong_audio"]):
+        categories.append("text and audio disagree")
+        right = "audio" if bool(case["wrong_system_b_manual"]) else "System B"
+        evidence.append(f"only {right} alone was right")
+    if bool(case["referred_at_0.2"]):
+        categories.append("low confidence")
+        evidence.append(f"confidence {case['confidence']:.2f}")
+    if not categories:
+        categories.append("no clear cause")
+    return categories, evidence
+
+
+def describe(case: pd.Series, evidence: list[str]) -> str:
+    who = {"HC": "Healthy control", "MCI": "Participant with MCI", "Dementia": "Participant with dementia"}
+    gender = {"male": "man", "female": "woman", "M": "man", "F": "woman"}.get(case["gender"], case["gender"])
+    text = (f"{who[case['diagnosis']]}, {case['style']} transcripts, age {case['age_band']}, {gender}"
+            + ("; another speaker present" if bool(case["helper"]) else ""))
+    return text + ("; " + "; ".join(evidence) if evidence else "")
+
+
+def explain(categories: list[str]) -> str:
+    phrases = [PHRASES[c] for c in categories]
+    joined = phrases[0] if len(phrases) == 1 else ", ".join(phrases[:-1]) + " and " + phrases[-1]
+    return joined[0].upper() + joined[1:] + "."
+
+
+def main_table() -> None:
+    """--table: categories per misclassified case from the saved case table; no retraining or scoring."""
+    assert ERRORS_PATH.exists(), f"{ERRORS_PATH.relative_to(ROOT).as_posix()} not found; run without --table first"
+    cases = pd.read_csv(ERRORS_PATH)
+    assert "participant_id" not in cases.columns, "case table holds participant IDs"
+    errors = cases[cases["status"] == "misclassified"].reset_index(drop=True)
+    medians = training_medians()
+    reference = reference_table(medians)
+    usable = usable_pairs(reference)
+    rows, counts = [], []
+    for _, case in errors.iterrows():
+        categories, evidence = error_categories(case, medians, usable)
+        direction = "HC predicted impaired" if case["true_class"] == "HC" else "impaired predicted HC"
+        rows.append({"label": case["case"], "case": describe(case, evidence), "gold": case["true_class"],
+                     "predicted": case["predicted_class"], "confidence": round(float(case["confidence"]), 3),
+                     "categories": "; ".join(categories), "explanation": explain(categories)})
+        counts += [{"category": c, "direction": direction} for c in categories]
+    table = pd.DataFrame(rows)
+    table.to_csv(TABLE_PATH, index=False)
+
+    directions = ["HC predicted impaired", "impaired predicted HC"]
+    tally = pd.crosstab(pd.Categorical([c["category"] for c in counts], categories=list(CATEGORY_RULES)),
+                        pd.Categorical([c["direction"] for c in counts], categories=directions), dropna=False)
+    error_directions = ["HC predicted impaired" if g == "HC" else "impaired predicted HC" for g in table["gold"]]
+    totals = pd.Series(error_directions).value_counts().reindex(directions, fill_value=0)
+    categories = pd.DataFrame({"category": ["all errors", *CATEGORY_RULES],
+                               "rule": ["misclassified test participants, System C manual binary",
+                                        *CATEGORY_RULES.values()]})
+    for direction in directions:
+        categories[direction] = [int(totals[direction]), *tally[direction].astype(int).tolist()]
+    categories["total"] = categories[directions].sum(axis=1)
+    categories.to_csv(CATEGORIES_PATH, index=False)
+    reference.round(4).to_csv(MEDIANS_PATH, index=False)
+    print(f"{len(table)} misclassified cases ({', '.join(table['label'].iloc[[0, -1]])}) of {len(cases)} in "
+          f"{ERRORS_PATH.name}; categories overlap")
+    print(f"Saved {TABLE_PATH.relative_to(ROOT).as_posix()}, {CATEGORIES_PATH.relative_to(ROOT).as_posix()} "
+          f"and {MEDIANS_PATH.relative_to(ROOT).as_posix()}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-wandb", action="store_true", help="disable Weights & Biases logging")
+    parser.add_argument("--table", action="store_true",
+                        help="categorise the saved misclassified cases (template section 7); writes "
+                             "cache/error_analysis/A4_error_table.csv and results/A4_error_categories.csv")
     args = parser.parse_args()
+    if args.table:
+        main_table()
+        return
 
     start = time.perf_counter()
     ingest_all = pd.read_csv(INGEST_PATH)
