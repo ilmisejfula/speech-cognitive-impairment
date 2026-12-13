@@ -1,8 +1,8 @@
 """Back up derived outputs to a private Azure Blob Storage container.
 
 Uploads cache/asr/, runs/, results/, cache/features_manual.csv, cache/folds.csv,
-cache/test_probs/*.csv and cache/system_b/progress_test_*.json with their repo-relative
-paths as blob names. Blobs that already exist with the
+cache/test_probs/*.csv, cache/system_b/progress_test_*.json and cache/error_analysis/*.csv
+with their repo-relative paths as blob names. Blobs that already exist with the
 same size are skipped. Raw data and audio are never uploaded.
 
 Usage (from the repo root):
@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONTAINER = "speech-cognitive-impairment"
 FOLDERS = [ROOT / "cache" / "asr", ROOT / "runs", ROOT / "results"]
 FILES = [ROOT / "cache" / "features_manual.csv", ROOT / "cache" / "folds.csv"]
-PATTERNS = [(ROOT / "cache" / "test_probs", "*.csv"), (ROOT / "cache" / "system_b", "progress_test_*.json")]
+PATTERNS = [(ROOT / "cache" / "test_probs", "*.csv"), (ROOT / "cache" / "system_b", "progress_test_*.json"),
+            (ROOT / "cache" / "error_analysis", "*.csv")]
 FORBIDDEN_DIR = ROOT / "data" / "raw"
 FORBIDDEN_SUFFIX = ".wav"
 
