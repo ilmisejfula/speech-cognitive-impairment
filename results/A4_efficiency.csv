@@ -1,0 +1,27 @@
+kind,item,device,env,n_recordings,audio_s,load_s,total_s,s_per_recording,rtf,recordings_per_min,peak_gpu_mb_torch,peak_gpu_mb_device,peak_ram_mb,n_models,s_per_model,source,notes
+stage,transcript cleaning,CPU,ml_env_2,10,,,0.003582,0.0003582,,167500.0,,,26,,,measured,"no model, no warm-up; manual transcripts, read and cleaned to model_text"
+stage,Whisper large-v3 (faster-whisper),GPU,whisper_env,10,672.1,7.476,85.3,8.53,0.1269,7.034,0,5550,3632,,,measured,"warm-up item excluded; faster-whisper (CTranslate2) float16, beam 5, word timestamps; torch peak does not include CTranslate2 memory, see peak_gpu_mb_device"
+stage,CrisperWhisper 2.0 turbo,GPU,whisper_env,10,672.1,10.64,79.1,7.91,0.1177,7.586,4442,4785,5943,,,measured,"warm-up item excluded; transformers backend, verbatim mode"
+stage,hand-made features,CPU,ml_env_2,10,,1.413,0.1583,0.01583,,3791.0,,,929,,,measured,"warm-up item excluded; spaCy en_core_web_sm (parser, tagger) and en_core_web_md vectors, manual model_text"
+stage,pause features,CPU,ml_env_2,10,,,0.05382,0.005382,,11150.0,,,185,,,measured,"no model, no warm-up; from this run's Whisper word timings, JSON read included"
+stage,WavLM embeddings,GPU,ml_env_2,10,672.1,4.983,2.693,0.2693,0.004007,222.8,916,1821,1743,,,measured,"warm-up item excluded; microsoft/wavlm-base-plus, 30 s pieces, audio read included"
+stage,System A predict,CPU,ml_env_2,10,,,0.03219,0.003219,,18640.0,,,205,,,measured,"warm-up item excluded; TF-IDF + speech_* features + logistic regression, binary, settings chosen by cross-validation (as in A4_test_system_a_manual.csv), manual text"
+stage,System B predict,GPU,ml_env_2,10,,3.655,0.1522,0.01522,,3943.0,889,1058,1413,,,measured,"warm-up item excluded; distilbert-base-uncased, one binary model per task (seed 42), fp16 autocast, 11 windows of at most 512 tokens, tokenization included"
+stage,audio model predict,CPU,ml_env_2,10,,,0.003878,0.0003878,,154700.0,,,766,,,measured,"warm-up item excluded; StandardScaler + logistic regression on this run's WavLM embeddings, binary, C chosen by cross-validation (as in A4_test_audio_manual.csv)"
+stage,System C fusion,CPU,ml_env_2,10,,,5.08e-05,5.08e-06,,11810000.0,,,709,,,measured,"no model, no warm-up; 0.5 x System B + 0.5 x audio"
+training,"System A fit, one model per task (this run)",CPU,ml_env_2,,,,0.21,,,,,,,3,0.07,measured,"binary, 933 training transcripts (subset's participants left out)"
+training,"System B training, one model per task (this run)",GPU,ml_env_2,,,,30.1,,,,2813,3567,2193,3,10.03,measured,"binary, 933 training transcripts (subset's participants left out), seed 42, chosen settings {'SFT': 'lr=3e-05, epochs=5, batch_size=16', 'PFT': 'lr=3e-05, epochs=3, batch_size=8', 'CTD': 'lr=3e-05, epochs=5, batch_size=16'}, 935 windows"
+training,"audio model fit, one model per task (this run)",CPU,ml_env_2,,,,0.1372,,,,,,,3,0.04572,measured,"binary, 933 training transcripts (subset's participants left out)"
+training,"System B training, A3 grid (manual, seed 42, 5 folds, 256 training participants per fold)",GPU,ml_env_2,,,,3359.0,,,,,,,480,6.997,logs,"1 run(s), elapsed_s from metrics.json; includes tokenization, data loading and scoring, per-epoch validation"
+training,"System B training, A4 test runs (320 training participants, seeds 42 to 46)",GPU,ml_env_2,,,,921.1,,,,,,,90,10.23,logs,"3 run(s), elapsed_s from metrics.json; includes tokenization, data loading and scoring"
+training,"System B training, A4 test runs (281 training participants, seeds 42 to 46)",GPU,ml_env_2,,,,832.4,,,,,,,90,9.249,logs,"3 run(s), elapsed_s from metrics.json; includes tokenization, data loading and scoring"
+environment,CPU,,,,,,,,,,,,,,,,"AMD Ryzen 7 5700X3D 8-Core Processor (8 cores, 16 threads)"
+environment,GPU,,,,,,,,,,,,,,,,"NVIDIA GeForce RTX 4060 Ti, 8188 MB, driver 610.88, CUDA 13.2 (torch, ml_env_2), 13.2 (torch, whisper_env)"
+environment,RAM,,,,,,,,,,,,,,,,31.9 GB
+environment,OS,,,,,,,,,,,,,,,,Windows-10-10.0.26300-SP0
+environment,ml_env_2 packages,,,,,,,,,,,,,,,,"python 3.11.18, torch 2.15.0+cu132, transformers 5.27.0, scikit-learn 1.9.1, spacy 3.8.18, en_core_web_sm 3.8.0, en_core_web_md 3.8.0, numpy 2.4.6, pandas 3.1.2, soundfile 0.14.0, psutil 7.2.2"
+environment,whisper_env packages,,,,,,,,,,,,,,,,"python 3.11.18, torch 2.15.0+cu132, faster-whisper 1.2.1, ctranslate2 4.9.2, crisperwhisper 2.1.0, transformers 5.26.0, soundfile 0.14.0, psutil 7.2.2"
+environment,conditions,,,,,,,,,,,,,,,,"idle PC (no other jobs), one stage at a time, each in its own process; before the run CPU 10% busy over 3 s, GPU 11% busy with 778 MB in use; after the run GPU 8% busy"
+environment,subset,,,,,,,,,,,,,,,,"10 training recordings, random_state 42, stratified by task (CTD 4, PFT 3, SFT 3), 672.1 s audio"
+environment,timing,,,,,,,,,,,,,,,,"time.perf_counter around the per-recording calls, one recording at a time; model stages run one warm-up item first (left out); load_s is model loading, not included in total_s; peak_gpu_mb_torch is torch.cuda.max_memory_allocated of the stage process; peak_gpu_mb_device is nvidia-smi device memory above the reading before the stage (includes the CUDA context); peak_ram_mb is the stage process's peak working set"
+environment,checks,,,,,,,,,,,,,,,,hand-made features vs cache/features_manual.csv max |difference| 0; WavLM vs cache max |difference| 0
