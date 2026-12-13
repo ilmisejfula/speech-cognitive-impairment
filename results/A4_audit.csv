@@ -1,0 +1,318 @@
+id,check,expected,found,result
+A1.01,cache/ingest.csv rows,1200,1200,pass
+A1.02,participants,400,400,pass
+A1.03,participants HC/MCI/Dementia,200/150/50,200/150/50,pass
+A1.04,split values,"test, train","test, train",pass
+A1.05,train participants (HC/MCI/Dementia),320 (160/120/40),320 (160/120/40),pass
+A1.06,test participants (HC/MCI/Dementia),80 (40/30/10),80 (40/30/10),pass
+A1.07,participants in both splits,0,0,pass
+A1.08,"participants without exactly SFT, PFT and CTD once",0,0,pass
+A1.09,participants with inconsistent split or label across tasks,0,0,pass
+A1.10,audio paths that do not exist,0,0,pass
+A1.11,transcript paths that do not exist,0,0,pass
+A2.01,model_text outputs,1200,1200,pass
+A2.02,"model_text outputs with characters other than a-z, apostrophe, space",0,0,pass
+A2.03,empty model_text outputs,0,0,pass
+A2.04,transcripts where a speaker label (PAT/OTH) survives in model_text,0,0,pass
+A2.05,transcripts where a word found only inside an annotation survives in model_text,0,0,pass
+A2.06,cache/folds.csv rows,320,320,pass
+A2.07,fold participants that are not training participants,0,0,pass
+A2.08,training participants without a fold,0,0,pass
+A2.09,test participants in cache/folds.csv,0,0,pass
+A2.10,participants with more than one fold row,0,0,pass
+A2.11,participants per fold 0-4,64/64/64/64/64,64/64/64/64/64,pass
+A2.12,cache/features_crisperwhisper.csv rows matching ingest one to one,1200,1200,pass
+A2.13,"cache/features_crisperwhisper.csv label, diagnosis, MMSE, split, age or gender columns",none,none,pass
+A2.14,cache/features_manual.csv rows matching ingest one to one,1200,1200,pass
+A2.15,"cache/features_manual.csv label, diagnosis, MMSE, split, age or gender columns",none,none,pass
+A2.16,cache/features_whisper.csv rows matching ingest one to one,1200,1200,pass
+A2.17,"cache/features_whisper.csv label, diagnosis, MMSE, split, age or gender columns",none,none,pass
+A2/A3.01,"whisper JSON files, one per recording","1200, all match ingest","1200, all match ingest",pass
+A2/A3.02,"crisperwhisper JSON files, one per recording","1200, all match ingest","1200, all match ingest",pass
+A2/A3.03,"WavLM embedding rows, one per recording","1200, all match ingest","1200, all match ingest",pass
+A4.01,participants left after excluding another speaker (train / test),281 / 68,281 / 68,pass
+A3.01,progress_final_manual.json: runs whose participants differ from the 320 training participants / runs with a test participant,0 / 0,0 / 0,pass
+A3.02,System A manual binary: out-of-fold participants and labels match training,match,match,pass
+A3.03,audio manual binary: out-of-fold participants and labels match training,match,match,pass
+A3.04,System C ensemble manual binary: out-of-fold participants and labels match training,match,match,pass
+A3.05,System A manual binary out-of-fold vs A2_system_a_cv.csv: macro F1 / AUC,0.636 / 0.700,0.6363 / 0.7003,pass
+A3.06,audio manual binary out-of-fold vs A3_system_c_audio_cv.csv: macro F1 / AUC,0.665 / 0.726,0.6655 / 0.7255,pass
+A3.07,"System B manual binary out-of-fold, mean over seeds vs A3_system_b_cv_manual.csv: macro F1 / AUC",0.660 / 0.711,0.6603 / 0.7105,pass
+A3.08,"System C manual binary out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_manual.csv: macro F1 / AUC",0.677 / 0.750,0.6774 / 0.7501,pass
+A3.09,System C manual binary: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 3.3e-16,pass
+A3.10,System A manual 3class: out-of-fold participants and labels match training,match,match,pass
+A3.11,audio manual 3class: out-of-fold participants and labels match training,match,match,pass
+A3.12,System C ensemble manual 3class: out-of-fold participants and labels match training,match,match,pass
+A3.13,System A manual 3class out-of-fold vs A2_system_a_cv.csv: macro F1 / AUC,0.407 / 0.658,0.4072 / 0.6576,pass
+A3.14,audio manual 3class out-of-fold vs A3_system_c_audio_cv.csv: macro F1 / AUC,0.503 / 0.690,0.5028 / 0.6896,pass
+A3.15,"System B manual 3class out-of-fold, mean over seeds vs A3_system_b_cv_manual.csv: macro F1 / AUC",0.452 / 0.644,0.4521 / 0.6438,pass
+A3.16,"System C manual 3class out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_manual.csv: macro F1 / AUC",0.532 / 0.711,0.5324 / 0.7109,pass
+A3.17,System C manual 3class: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 3.3e-16,pass
+A3.18,progress_final_manual_nooth.json: runs whose participants differ from the 281 training participants / runs with a test participant,0 / 0,0 / 0,pass
+A3.19,System A manual_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.20,audio manual_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.21,System C ensemble manual_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.22,System A manual_nooth binary out-of-fold vs A3_system_a_cv_manual_nooth.csv: macro F1 / AUC,0.608 / 0.660,0.6078 / 0.6597,pass
+A3.23,audio manual_nooth binary out-of-fold vs A3_system_c_audio_cv_nooth.csv: macro F1 / AUC,0.609 / 0.642,0.6092 / 0.6423,pass
+A3.24,"System B manual_nooth binary out-of-fold, mean over seeds vs A3_system_b_cv_manual_nooth.csv: macro F1 / AUC",0.602 / 0.645,0.6025 / 0.6446,pass
+A3.25,"System C manual_nooth binary out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_manual_nooth.csv: macro F1 / AUC",0.640 / 0.668,0.6399 / 0.6683,pass
+A3.26,System C manual_nooth binary: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 2.2e-16,pass
+A3.27,System A manual_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.28,audio manual_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.29,System C ensemble manual_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.30,System A manual_nooth 3class out-of-fold vs A3_system_a_cv_manual_nooth.csv: macro F1 / AUC,0.381 / 0.601,0.3807 / 0.6007,pass
+A3.31,audio manual_nooth 3class out-of-fold vs A3_system_c_audio_cv_nooth.csv: macro F1 / AUC,0.527 / 0.674,0.5273 / 0.6740,pass
+A3.32,"System B manual_nooth 3class out-of-fold, mean over seeds vs A3_system_b_cv_manual_nooth.csv: macro F1 / AUC",0.365 / 0.577,0.3647 / 0.5769,pass
+A3.33,"System C manual_nooth 3class out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_manual_nooth.csv: macro F1 / AUC",0.492 / 0.680,0.4921 / 0.6795,pass
+A3.34,System C manual_nooth 3class: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 2.2e-16,pass
+A3.35,progress_final_whisper.json: runs whose participants differ from the 320 training participants / runs with a test participant,0 / 0,0 / 0,pass
+A3.36,System A whisper binary: out-of-fold participants and labels match training,match,match,pass
+A3.37,audio whisper binary: out-of-fold participants and labels match training,match,match,pass
+A3.38,System C ensemble whisper binary: out-of-fold participants and labels match training,match,match,pass
+A3.39,System A whisper binary out-of-fold vs A3_system_a_cv_whisper.csv: macro F1 / AUC,0.630 / 0.701,0.6303 / 0.7010,pass
+A3.40,audio whisper binary out-of-fold vs A3_system_c_audio_cv.csv: macro F1 / AUC,0.665 / 0.726,0.6655 / 0.7255,pass
+A3.41,"System B whisper binary out-of-fold, mean over seeds vs A3_system_b_cv_whisper.csv: macro F1 / AUC",0.669 / 0.714,0.6688 / 0.7143,pass
+A3.42,"System C whisper binary out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_whisper.csv: macro F1 / AUC",0.666 / 0.750,0.6660 / 0.7505,pass
+A3.43,System C whisper binary: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 3.3e-16,pass
+A3.44,System A whisper 3class: out-of-fold participants and labels match training,match,match,pass
+A3.45,audio whisper 3class: out-of-fold participants and labels match training,match,match,pass
+A3.46,System C ensemble whisper 3class: out-of-fold participants and labels match training,match,match,pass
+A3.47,System A whisper 3class out-of-fold vs A3_system_a_cv_whisper.csv: macro F1 / AUC,0.445 / 0.676,0.4448 / 0.6763,pass
+A3.48,audio whisper 3class out-of-fold vs A3_system_c_audio_cv.csv: macro F1 / AUC,0.503 / 0.690,0.5028 / 0.6896,pass
+A3.49,"System B whisper 3class out-of-fold, mean over seeds vs A3_system_b_cv_whisper.csv: macro F1 / AUC",0.453 / 0.644,0.4531 / 0.6445,pass
+A3.50,"System C whisper 3class out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_whisper.csv: macro F1 / AUC",0.534 / 0.709,0.5343 / 0.7094,pass
+A3.51,System C whisper 3class: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 3.3e-16,pass
+A3.52,progress_final_whisper_nooth.json: runs whose participants differ from the 281 training participants / runs with a test participant,0 / 0,0 / 0,pass
+A3.53,System A whisper_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.54,audio whisper_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.55,System C ensemble whisper_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.56,System A whisper_nooth binary out-of-fold vs A3_system_a_cv_whisper_nooth.csv: macro F1 / AUC,0.598 / 0.631,0.5979 / 0.6315,pass
+A3.57,audio whisper_nooth binary out-of-fold vs A3_system_c_audio_cv_nooth.csv: macro F1 / AUC,0.609 / 0.642,0.6092 / 0.6423,pass
+A3.58,"System B whisper_nooth binary out-of-fold, mean over seeds vs A3_system_b_cv_whisper_nooth.csv: macro F1 / AUC",0.612 / 0.653,0.6115 / 0.6526,pass
+A3.59,"System C whisper_nooth binary out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_whisper_nooth.csv: macro F1 / AUC",0.638 / 0.669,0.6379 / 0.6694,pass
+A3.60,System C whisper_nooth binary: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 3.3e-16,pass
+A3.61,System A whisper_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.62,audio whisper_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.63,System C ensemble whisper_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.64,System A whisper_nooth 3class out-of-fold vs A3_system_a_cv_whisper_nooth.csv: macro F1 / AUC,0.415 / 0.639,0.4148 / 0.6392,pass
+A3.65,audio whisper_nooth 3class out-of-fold vs A3_system_c_audio_cv_nooth.csv: macro F1 / AUC,0.527 / 0.674,0.5273 / 0.6740,pass
+A3.66,"System B whisper_nooth 3class out-of-fold, mean over seeds vs A3_system_b_cv_whisper_nooth.csv: macro F1 / AUC",0.369 / 0.590,0.3690 / 0.5897,pass
+A3.67,"System C whisper_nooth 3class out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_whisper_nooth.csv: macro F1 / AUC",0.476 / 0.683,0.4761 / 0.6834,pass
+A3.68,System C whisper_nooth 3class: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 2.2e-16,pass
+A3.69,progress_final_crisperwhisper.json: runs whose participants differ from the 320 training participants / runs with a test participant,0 / 0,0 / 0,pass
+A3.70,System A crisperwhisper binary: out-of-fold participants and labels match training,match,match,pass
+A3.71,audio crisperwhisper binary: out-of-fold participants and labels match training,match,match,pass
+A3.72,System C ensemble crisperwhisper binary: out-of-fold participants and labels match training,match,match,pass
+A3.73,System A crisperwhisper binary out-of-fold vs A3_system_a_cv_crisperwhisper.csv: macro F1 / AUC,0.679 / 0.721,0.6788 / 0.7207,pass
+A3.74,audio crisperwhisper binary out-of-fold vs A3_system_c_audio_cv.csv: macro F1 / AUC,0.665 / 0.726,0.6655 / 0.7255,pass
+A3.75,"System B crisperwhisper binary out-of-fold, mean over seeds vs A3_system_b_cv_crisperwhisper.csv: macro F1 / AUC",0.678 / 0.720,0.6782 / 0.7197,pass
+A3.76,"System C crisperwhisper binary out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_crisperwhisper.csv: macro F1 / AUC",0.685 / 0.751,0.6848 / 0.7515,pass
+A3.77,System C crisperwhisper binary: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 3.3e-16,pass
+A3.78,System A crisperwhisper 3class: out-of-fold participants and labels match training,match,match,pass
+A3.79,audio crisperwhisper 3class: out-of-fold participants and labels match training,match,match,pass
+A3.80,System C ensemble crisperwhisper 3class: out-of-fold participants and labels match training,match,match,pass
+A3.81,System A crisperwhisper 3class out-of-fold vs A3_system_a_cv_crisperwhisper.csv: macro F1 / AUC,0.410 / 0.657,0.4100 / 0.6569,pass
+A3.82,audio crisperwhisper 3class out-of-fold vs A3_system_c_audio_cv.csv: macro F1 / AUC,0.503 / 0.690,0.5028 / 0.6896,pass
+A3.83,"System B crisperwhisper 3class out-of-fold, mean over seeds vs A3_system_b_cv_crisperwhisper.csv: macro F1 / AUC",0.468 / 0.653,0.4676 / 0.6527,pass
+A3.84,"System C crisperwhisper 3class out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_crisperwhisper.csv: macro F1 / AUC",0.524 / 0.715,0.5237 / 0.7152,pass
+A3.85,System C crisperwhisper 3class: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 2.2e-16,pass
+A3.86,progress_final_crisperwhisper_nooth.json: runs whose participants differ from the 281 training participants / runs with a test participant,0 / 0,0 / 0,pass
+A3.87,System A crisperwhisper_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.88,audio crisperwhisper_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.89,System C ensemble crisperwhisper_nooth binary: out-of-fold participants and labels match training,match,match,pass
+A3.90,System A crisperwhisper_nooth binary out-of-fold vs A3_system_a_cv_crisperwhisper_nooth.csv: macro F1 / AUC,0.619 / 0.665,0.6194 / 0.6652,pass
+A3.91,audio crisperwhisper_nooth binary out-of-fold vs A3_system_c_audio_cv_nooth.csv: macro F1 / AUC,0.609 / 0.642,0.6092 / 0.6423,pass
+A3.92,"System B crisperwhisper_nooth binary out-of-fold, mean over seeds vs A3_system_b_cv_crisperwhisper_nooth.csv: macro F1 / AUC",0.621 / 0.647,0.6213 / 0.6473,pass
+A3.93,"System C crisperwhisper_nooth binary out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_crisperwhisper_nooth.csv: macro F1 / AUC",0.642 / 0.665,0.6418 / 0.6652,pass
+A3.94,System C crisperwhisper_nooth binary: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 2.2e-16,pass
+A3.95,System A crisperwhisper_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.96,audio crisperwhisper_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.97,System C ensemble crisperwhisper_nooth 3class: out-of-fold participants and labels match training,match,match,pass
+A3.98,System A crisperwhisper_nooth 3class out-of-fold vs A3_system_a_cv_crisperwhisper_nooth.csv: macro F1 / AUC,0.365 / 0.628,0.3649 / 0.6275,pass
+A3.99,audio crisperwhisper_nooth 3class out-of-fold vs A3_system_c_audio_cv_nooth.csv: macro F1 / AUC,0.527 / 0.674,0.5273 / 0.6740,pass
+A3.100,"System B crisperwhisper_nooth 3class out-of-fold, mean over seeds vs A3_system_b_cv_crisperwhisper_nooth.csv: macro F1 / AUC",0.382 / 0.584,0.3822 / 0.5844,pass
+A3.101,"System C crisperwhisper_nooth 3class out-of-fold (0.5 B + 0.5 audio per seed), mean over seeds vs A3_system_c_cv_crisperwhisper_nooth.csv: macro F1 / AUC",0.499 / 0.681,0.4989 / 0.6808,pass
+A3.102,System C crisperwhisper_nooth 3class: saved ensemble equals 0.5 B ensemble + 0.5 audio,max |difference| < 1e-6,max |difference| 3.3e-16,pass
+A4.02,system_a_manual.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.03,system_a_manual.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.04,system_a manual binary test vs A4_test_system_a_manual.csv: macro F1 / AUC,0.700 / 0.789,0.7000 / 0.7894,pass
+A4.05,system_a_manual.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.06,system_a manual 3class test vs A4_test_system_a_manual.csv: macro F1 / AUC,0.385 / 0.663,0.3848 / 0.6628,pass
+A4.07,system_b_manual.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.08,system_b_manual.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.09,"system_b manual binary test, mean over seeds vs A4_test_system_b_manual.csv: macro F1 / AUC",0.702 / 0.814,0.7022 / 0.8139,pass
+A4.10,system_b_manual.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.11,system_b_manual.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.12,"system_b manual 3class test, mean over seeds vs A4_test_system_b_manual.csv: macro F1 / AUC",0.543 / 0.728,0.5431 / 0.7284,pass
+A4.13,system_b_manual.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.14,audio_manual.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.15,audio_manual.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.16,audio manual binary test vs A4_test_audio_manual.csv: macro F1 / AUC,0.695 / 0.822,0.6952 / 0.8219,pass
+A4.17,audio_manual.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.18,audio manual 3class test vs A4_test_audio_manual.csv: macro F1 / AUC,0.587 / 0.742,0.5875 / 0.7422,pass
+A4.19,system_c_manual.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.20,system_c_manual.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.21,"system_c manual binary test, mean over seeds vs A4_test_system_c_manual.csv: macro F1 / AUC",0.754 / 0.867,0.7541 / 0.8670,pass
+A4.22,system_c_manual.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.23,system_c_manual.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.24,"system_c manual 3class test, mean over seeds vs A4_test_system_c_manual.csv: macro F1 / AUC",0.594 / 0.772,0.5942 / 0.7722,pass
+A4.25,system_c_manual.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.26,system_a_manual_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.27,system_a_manual_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.28,system_a manual_nooth binary test vs A4_test_system_a_manual_nooth.csv: macro F1 / AUC,0.656 / 0.739,0.6557 / 0.7386,pass
+A4.29,system_a_manual_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.30,system_a manual_nooth 3class test vs A4_test_system_a_manual_nooth.csv: macro F1 / AUC,0.378 / 0.623,0.3776 / 0.6234,pass
+A4.31,system_b_manual_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.32,system_b_manual_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.33,"system_b manual_nooth binary test, mean over seeds vs A4_test_system_b_manual_nooth.csv: macro F1 / AUC",0.673 / 0.779,0.6728 / 0.7788,pass
+A4.34,system_b_manual_nooth.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.35,system_b_manual_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.36,"system_b manual_nooth 3class test, mean over seeds vs A4_test_system_b_manual_nooth.csv: macro F1 / AUC",0.439 / 0.669,0.4392 / 0.6692,pass
+A4.37,system_b_manual_nooth.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.38,audio_manual_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.39,audio_manual_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.40,audio manual_nooth binary test vs A4_test_audio_manual_nooth.csv: macro F1 / AUC,0.720 / 0.811,0.7200 / 0.8114,pass
+A4.41,audio_manual_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.42,audio manual_nooth 3class test vs A4_test_audio_manual_nooth.csv: macro F1 / AUC,0.511 / 0.761,0.5113 / 0.7608,pass
+A4.43,system_c_manual_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.44,system_c_manual_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.45,"system_c manual_nooth binary test, mean over seeds vs A4_test_system_c_manual_nooth.csv: macro F1 / AUC",0.729 / 0.826,0.7290 / 0.8256,pass
+A4.46,system_c_manual_nooth.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.47,system_c_manual_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.48,"system_c manual_nooth 3class test, mean over seeds vs A4_test_system_c_manual_nooth.csv: macro F1 / AUC",0.532 / 0.761,0.5316 / 0.7608,pass
+A4.49,system_c_manual_nooth.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.50,system_a_whisper.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.51,system_a_whisper.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.52,system_a whisper binary test vs A4_test_system_a_whisper.csv: macro F1 / AUC,0.650 / 0.758,0.6500 / 0.7581,pass
+A4.53,system_a_whisper.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.54,system_a whisper 3class test vs A4_test_system_a_whisper.csv: macro F1 / AUC,0.502 / 0.684,0.5021 / 0.6836,pass
+A4.55,system_b_whisper.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.56,system_b_whisper.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.57,"system_b whisper binary test, mean over seeds vs A4_test_system_b_whisper.csv: macro F1 / AUC",0.712 / 0.802,0.7119 / 0.8015,pass
+A4.58,system_b_whisper.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.59,system_b_whisper.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.60,"system_b whisper 3class test, mean over seeds vs A4_test_system_b_whisper.csv: macro F1 / AUC",0.527 / 0.738,0.5274 / 0.7378,pass
+A4.61,system_b_whisper.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.62,audio_whisper.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.63,audio_whisper.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.64,audio whisper binary test vs A4_test_audio_whisper.csv: macro F1 / AUC,0.695 / 0.822,0.6952 / 0.8219,pass
+A4.65,audio_whisper.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.66,audio whisper 3class test vs A4_test_audio_whisper.csv: macro F1 / AUC,0.587 / 0.742,0.5875 / 0.7422,pass
+A4.67,system_c_whisper.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.68,system_c_whisper.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.69,"system_c whisper binary test, mean over seeds vs A4_test_system_c_whisper.csv: macro F1 / AUC",0.765 / 0.870,0.7645 / 0.8701,pass
+A4.70,system_c_whisper.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.71,system_c_whisper.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.72,"system_c whisper 3class test, mean over seeds vs A4_test_system_c_whisper.csv: macro F1 / AUC",0.587 / 0.777,0.5875 / 0.7768,pass
+A4.73,system_c_whisper.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.74,system_a_whisper_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.75,system_a_whisper_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.76,system_a whisper_nooth binary test vs A4_test_system_a_whisper_nooth.csv: macro F1 / AUC,0.639 / 0.705,0.6393 / 0.7053,pass
+A4.77,system_a_whisper_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.78,system_a whisper_nooth 3class test vs A4_test_system_a_whisper_nooth.csv: macro F1 / AUC,0.419 / 0.632,0.4187 / 0.6322,pass
+A4.79,system_b_whisper_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.80,system_b_whisper_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.81,"system_b whisper_nooth binary test, mean over seeds vs A4_test_system_b_whisper_nooth.csv: macro F1 / AUC",0.673 / 0.740,0.6728 / 0.7396,pass
+A4.82,system_b_whisper_nooth.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.83,system_b_whisper_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.84,"system_b whisper_nooth 3class test, mean over seeds vs A4_test_system_b_whisper_nooth.csv: macro F1 / AUC",0.467 / 0.687,0.4669 / 0.6873,pass
+A4.85,system_b_whisper_nooth.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.86,audio_whisper_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.87,audio_whisper_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.88,audio whisper_nooth binary test vs A4_test_audio_whisper_nooth.csv: macro F1 / AUC,0.720 / 0.811,0.7200 / 0.8114,pass
+A4.89,audio_whisper_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.90,audio whisper_nooth 3class test vs A4_test_audio_whisper_nooth.csv: macro F1 / AUC,0.511 / 0.761,0.5113 / 0.7608,pass
+A4.91,system_c_whisper_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.92,system_c_whisper_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.93,"system_c whisper_nooth binary test, mean over seeds vs A4_test_system_c_whisper_nooth.csv: macro F1 / AUC",0.727 / 0.811,0.7269 / 0.8114,pass
+A4.94,system_c_whisper_nooth.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.95,system_c_whisper_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.96,"system_c whisper_nooth 3class test, mean over seeds vs A4_test_system_c_whisper_nooth.csv: macro F1 / AUC",0.534 / 0.766,0.5337 / 0.7664,pass
+A4.97,system_c_whisper_nooth.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.98,system_a_crisperwhisper.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.99,system_a_crisperwhisper.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.100,system_a crisperwhisper binary test vs A4_test_system_a_crisperwhisper.csv: macro F1 / AUC,0.675 / 0.782,0.6750 / 0.7819,pass
+A4.101,system_a_crisperwhisper.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.102,system_a crisperwhisper 3class test vs A4_test_system_a_crisperwhisper.csv: macro F1 / AUC,0.428 / 0.678,0.4276 / 0.6777,pass
+A4.103,system_b_crisperwhisper.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.104,system_b_crisperwhisper.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.105,"system_b crisperwhisper binary test, mean over seeds vs A4_test_system_b_crisperwhisper.csv: macro F1 / AUC",0.722 / 0.814,0.7221 / 0.8142,pass
+A4.106,system_b_crisperwhisper.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.107,system_b_crisperwhisper.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.108,"system_b crisperwhisper 3class test, mean over seeds vs A4_test_system_b_crisperwhisper.csv: macro F1 / AUC",0.513 / 0.738,0.5127 / 0.7380,pass
+A4.109,system_b_crisperwhisper.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.110,audio_crisperwhisper.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.111,audio_crisperwhisper.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.112,audio crisperwhisper binary test vs A4_test_audio_crisperwhisper.csv: macro F1 / AUC,0.695 / 0.822,0.6952 / 0.8219,pass
+A4.113,audio_crisperwhisper.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.114,audio crisperwhisper 3class test vs A4_test_audio_crisperwhisper.csv: macro F1 / AUC,0.587 / 0.742,0.5875 / 0.7422,pass
+A4.115,system_c_crisperwhisper.csv: test participants / training participants,80 (all expected) / 0,80 (all expected) / 0,pass
+A4.116,system_c_crisperwhisper.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.117,"system_c crisperwhisper binary test, mean over seeds vs A4_test_system_c_crisperwhisper.csv: macro F1 / AUC",0.769 / 0.873,0.7689 / 0.8728,pass
+A4.118,system_c_crisperwhisper.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.119,system_c_crisperwhisper.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.120,"system_c crisperwhisper 3class test, mean over seeds vs A4_test_system_c_crisperwhisper.csv: macro F1 / AUC",0.586 / 0.781,0.5857 / 0.7806,pass
+A4.121,system_c_crisperwhisper.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.122,system_a_crisperwhisper_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.123,system_a_crisperwhisper_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.124,system_a crisperwhisper_nooth binary test vs A4_test_system_a_crisperwhisper_nooth.csv: macro F1 / AUC,0.719 / 0.773,0.7191 / 0.7728,pass
+A4.125,system_a_crisperwhisper_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.126,system_a crisperwhisper_nooth 3class test vs A4_test_system_a_crisperwhisper_nooth.csv: macro F1 / AUC,0.372 / 0.711,0.3721 / 0.7112,pass
+A4.127,system_b_crisperwhisper_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.128,system_b_crisperwhisper_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.129,"system_b crisperwhisper_nooth binary test, mean over seeds vs A4_test_system_b_crisperwhisper_nooth.csv: macro F1 / AUC",0.672 / 0.760,0.6716 / 0.7598,pass
+A4.130,system_b_crisperwhisper_nooth.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.131,system_b_crisperwhisper_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.132,"system_b crisperwhisper_nooth 3class test, mean over seeds vs A4_test_system_b_crisperwhisper_nooth.csv: macro F1 / AUC",0.434 / 0.686,0.4336 / 0.6859,pass
+A4.133,system_b_crisperwhisper_nooth.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.134,audio_crisperwhisper_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.135,audio_crisperwhisper_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.136,audio crisperwhisper_nooth binary test vs A4_test_audio_crisperwhisper_nooth.csv: macro F1 / AUC,0.720 / 0.811,0.7200 / 0.8114,pass
+A4.137,audio_crisperwhisper_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.138,audio crisperwhisper_nooth 3class test vs A4_test_audio_crisperwhisper_nooth.csv: macro F1 / AUC,0.511 / 0.761,0.5113 / 0.7608,pass
+A4.139,system_c_crisperwhisper_nooth.csv: test participants / training participants,68 (all expected) / 0,68 (all expected) / 0,pass
+A4.140,system_c_crisperwhisper_nooth.csv binary: all-tasks rows match the test labels,match,match,pass
+A4.141,"system_c crisperwhisper_nooth binary test, mean over seeds vs A4_test_system_c_crisperwhisper_nooth.csv: macro F1 / AUC",0.732 / 0.819,0.7319 / 0.8188,pass
+A4.142,system_c_crisperwhisper_nooth.csv binary: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.143,system_c_crisperwhisper_nooth.csv 3class: all-tasks rows match the test labels,match,match,pass
+A4.144,"system_c crisperwhisper_nooth 3class test, mean over seeds vs A4_test_system_c_crisperwhisper_nooth.csv: macro F1 / AUC",0.527 / 0.763,0.5269 / 0.7634,pass
+A4.145,system_c_crisperwhisper_nooth.csv 3class: ensemble rows equal the mean of the seeds,max |difference| < 1e-9,ok,pass
+A4.146,"A4_referral_system_a_manual.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.147,"A4_referral_system_b_manual.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.148,"A4_referral_audio_manual.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.149,"A4_referral_system_c_manual.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.150,"A4_referral_system_a_manual_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.151,"A4_referral_system_b_manual_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.152,"A4_referral_audio_manual_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.153,"A4_referral_system_c_manual_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.154,"A4_referral_system_a_whisper.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.155,"A4_referral_system_b_whisper.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.156,"A4_referral_audio_whisper.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.157,"A4_referral_system_c_whisper.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.158,"A4_referral_system_a_whisper_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.159,"A4_referral_system_b_whisper_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.160,"A4_referral_audio_whisper_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.161,"A4_referral_system_c_whisper_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.162,"A4_referral_system_a_crisperwhisper.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.163,"A4_referral_system_b_crisperwhisper.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.164,"A4_referral_audio_crisperwhisper.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.165,"A4_referral_system_c_crisperwhisper.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.166,"A4_referral_system_a_crisperwhisper_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.167,"A4_referral_system_b_crisperwhisper_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.168,"A4_referral_audio_crisperwhisper_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.169,"A4_referral_system_c_crisperwhisper_nooth.csv: n referred, n kept, share referred, accuracy and macro F1 on kept (style all) recomputed from training out-of-fold thresholds",0 of 120 differ,0 of 120 differ,pass
+A4.170,"A4_error_summary.csv totals (counts, error direction, median confidence, shares referred, shared errors) recomputed from test probabilities",0 of 28 differ,0 of 28 differ,pass
+Leak.01,"places reading the test split, saved test outputs or all ingest rows that are not in the reviewed list",none,none,pass
+Leak.02,reviewed places no longer found in the code,none,none,pass
+Leak.03,"every place reading the test split, test outputs or all recordings (reviewed)",28 reviewed,"audio_embed.py:main (lines 103); backup_azure.py:<module> (lines 24); error_analysis.py:main (lines 277,279,282,314); error_analysis.py:participant_info (lines 85); error_analysis.py:referral_thresholds (lines 136); evaluation.py:<module> (lines 28); evaluation.py:load_test (lines 93); evaluation.py:load_training (lines 72); evaluation.py:test_probs_path (lines 322); features.py:main (lines 176); folds.py:main (lines 63); ingest.py:load_metadata (lines 66,67,68); leakage_check.py:load_data (lines 59); pauses.py:main (lines 47); referral.py:curves_png (lines 249); referral.py:load_test_probs (lines 185); referral.py:main (lines 297,321,337,377); system_a.py:load_test_data (lines 129); system_a.py:main (lines 505); system_a.py:main_test (lines 338,365); system_b.py:load_test_data (lines 187); system_b.py:main (lines 836,894); system_b.py:main_test (lines 576,589,616); system_c.py:load_test_data (lines 118); system_c.py:main (lines 606); system_c.py:main_test (lines 399,400,402,440); transcribe.py:load_recordings (lines 103); wer.py:main (lines 119)",pass
+Leak.04,"fit, model-selection, cross-validation or threshold-quantile calls whose arguments reference test data",none,none,pass
+Leak.05,referral thresholds: every quantile is taken over training out-of-fold confidence,all use train_oof,all use train_oof,pass
+Leak.06,error analysis: no threshold chosen (thresholds read from the referral results),0 quantile calls,0 quantile calls,pass
+Leak.07,System C fusion weight is one fixed constant (never fitted),"1 assignment(s), 0.5","1 assignment(s), 0.5",pass
+Leak.08,System B test training: test windows used only after the last training epoch,no use before the epoch loop ends,no use before the epoch loop ends,pass
+Leak.09,system_a.py:test_run chooses settings with full_run on training data only,called without test data,called without test data,pass
+Leak.10,system_c.py:audio_test chooses settings with audio_run on training data only,called without test data,called without test data,pass
+Leak.11,system_b.py:main_test chooses settings with read_chosen on training data only,called without test data,called without test data,pass
+Git.01,git status before the audit (except the audit files),clean,clean,pass
+Git.02,git status after the audit (except the audit files),clean,clean,pass
+Git.03,commits since 865ff74,listed,21: 5b0c965 4962714 31a8075 f8845f8 bb6b9e4 2e23a86 0a5dd29 288ec62 ea0f77e efafd2f fb0336b 6a2552e 214c5d9 00bb384 c42d6de c646645 f5c00de b65c7f9 4cb2ddb 47f52b7 c344ee3,pass
